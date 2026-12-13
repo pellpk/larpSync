@@ -8,6 +8,13 @@ Atm built for my [custom map](https://steamcommunity.com/sharedfiles/filedetails
 
 hypothetically it could work with other maps, assuming DCS has a DLC map with that area in it
 
+<p>
+  <img src="docs/images/app-connect.png" width="260" alt="rSync connect tab">
+  <img src="docs/images/app-settings.png" width="260" alt="rSync settings tab">
+  <img src="docs/images/radio-panel.png" width="190" alt="rSync radio panel">
+</p>
+<img src="docs/images/updater.png" width="300" alt="Update rSync">
+
 ## What is this mod?
 this mod pretty much merges the two games xD
 
@@ -62,7 +69,7 @@ i wont lie to you, everything under rSync.Core is a mess of spaghetti code and c
 please do contribute (do know what you're doing, i will deny "claude do dis plz" requests), and i will not accept PRs that make the code worse, and i will not accept PRs that are not tested and working
 
 ## Credits
-- [DCS-SimpleRadio Standalone](https://github.com/ciribob/DCS-SimpleRadioStandalone) (GPL-3.0): cockpit radio export, input handling, radio panel layout
+- [DCS-SimpleRadio Standalone](https://github.com/ciribob/DCS-SimpleRadioStandalone) (GPL-3.0): cockpit radio export, input handling, radio panel ui
 - [DCS-gRPC](https://github.com/DCS-gRPC/rust-server) (AGPL-3.0)
 - [ACRE2](https://github.com/IDI-Systems/acre2) (GPL-3.0)
 - [MahApps.Metro](https://github.com/MahApps/MahApps.Metro) (MIT): app UI styling
