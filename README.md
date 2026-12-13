@@ -39,7 +39,7 @@ Download @ [Releases](../../releases), Check out [INSTALL.md](INSTALL.md) for DC
 - Teamspeak 3
 
 ## Requirements (DCS)
-- Syria
+- If using Bekaa Valley, Syria is needed
 - DCS-gRPC for server host (comes with installer)*
 - SRS is recommended to be used alongside this mod for all Interflight/C2! 
 - Teamspeak 3
