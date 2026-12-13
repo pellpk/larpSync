@@ -7,6 +7,8 @@ Who needs what:
 - **DCS pilots:** DCS with your desired map, TeamSpeak 3, and the rSync installer
 - **DCS server** (only if you're flying DCS multiplayer): the rSync installer, plus one little hook file (server installer coming soon!)
 
+- **[Current 100% supported map](https://steamcommunity.com/sharedfiles/filedetails/?id=3855590370)**
+
 You can fly DCS singleplayer, where your own PC does the syncing, or off a DCS multiplayer server, where the server does it for everyone. Singleplayer is easiest for one or two pilots. More than that, use a server.
 
 ## Arma server
