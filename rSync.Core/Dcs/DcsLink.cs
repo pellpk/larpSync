@@ -12,8 +12,26 @@ namespace rSync.Core.Dcs;
 /// <param name="Alt">Metres above sea level.</param>
 /// <param name="Agl">Metres above DCS ground.</param>
 /// <param name="Forward">DCS frame vectors: x north, y up, z east.</param>
+/// <param name="Life">0..1, how much health it has left.</param>
 public sealed record DcsUnit(string Id, string Type, int Coalition, string Kind, double Lat, double Lon, double Alt, double Agl,
-    (double X, double Y, double Z) Forward, (double X, double Y, double Z) Up, (double X, double Y, double Z) Velocity, string Name);
+    (double X, double Y, double Z) Forward, (double X, double Y, double Z) Up, (double X, double Y, double Z) Velocity, string Name,
+    double Life = 1);
+
+/// <summary>A DCS weapon in flight. Category: 1 missile, 2 rocket, 3 bomb.</summary>
+public sealed record DcsWeapon(string Id, string Type, int Category, double Lat, double Lon, double Alt,
+    (double X, double Y, double Z) Velocity, (double X, double Y, double Z) Forward);
+
+/// <summary>Where a DCS weapon hit. ExplosiveKg from its warhead (0 if DCS doesn't say).</summary>
+/// HitArmaId: the rSync id of the Arma unit whose DCS copy it hit (-1 none).
+public sealed record DcsImpact(string Id, string Type, int Category, double ExplosiveKg, double Lat, double Lon, double Alt,
+    double Agl, (double X, double Y, double Z) Velocity, int HitArmaId = -1);
+
+/// <summary>An F10 map mark a DCS player placed. Coalition: -1 all, 0 neutral, 1 red, 2 blue.</summary>
+public sealed record DcsMark(int Id, int Coalition, string Text, double Lat, double Lon, string Author);
+
+/// <summary>Everything combat from one call: weapons flying, impacts, guns firing (unit id, gun name), deaths.</summary>
+public sealed record DcsCombat(List<DcsWeapon> Flying, List<DcsImpact> Impacts, List<(string UnitId, string Gun)> Guns,
+    List<string> Dead);
 
 /// <summary>
 /// The gRPC link to DCS-gRPC inside DCS (default port 50051). Uses Eval to run rSync's Lua in the mission.
@@ -71,10 +89,67 @@ public sealed class DcsLink : IDisposable
             if (u.ValueKind != JsonValueKind.Array || u.GetArrayLength() < 18) continue;
             double D(int i) => u[i].ValueKind == JsonValueKind.Number ? u[i].GetDouble() : 0;
             list.Add(new DcsUnit(u[0].GetString() ?? "", u[1].GetString() ?? "", (int)D(2), u[3].GetString() ?? "car",
-                D(4), D(5), D(6), D(7), (D(8), D(9), D(10)), (D(11), D(12), D(13)), (D(14), D(15), D(16)), u[17].GetString() ?? ""));
+                D(4), D(5), D(6), D(7), (D(8), D(9), D(10)), (D(11), D(12), D(13)), (D(14), D(15), D(16)), u[17].GetString() ?? "",
+                u.GetArrayLength() > 18 ? D(18) : 1));
         }
         return list;
     }
+
+    /// <summary>Weapons in flight, impacts, guns firing and deaths since the last call.</summary>
+    public async Task<DcsCombat> CombatSnapAsync(CancellationToken ct = default)
+    {
+        string json = await CallAsync(DcsLua.WSnap, ct);
+        var r = new DcsCombat(new(), new(), new(), new());
+        using var doc = JsonDocument.Parse(json);
+        var root = doc.RootElement;
+        if (root.ValueKind != JsonValueKind.Array || root.GetArrayLength() < 4) return r;
+        static IEnumerable<JsonElement> Items(JsonElement e) =>
+            e.ValueKind == JsonValueKind.Array ? e.EnumerateArray() : Enumerable.Empty<JsonElement>();
+        static double D(JsonElement a, int i) => i < a.GetArrayLength() && a[i].ValueKind == JsonValueKind.Number ? a[i].GetDouble() : 0;
+        static string S(JsonElement a, int i) => i < a.GetArrayLength() ? (a[i].ValueKind == JsonValueKind.String ? a[i].GetString() ?? "" : a[i].ToString()) : "";
+        foreach (var w in Items(root[0]))
+            if (w.ValueKind == JsonValueKind.Array && w.GetArrayLength() >= 12)
+                r.Flying.Add(new DcsWeapon(S(w, 0), S(w, 1), (int)D(w, 2), D(w, 3), D(w, 4), D(w, 5),
+                    (D(w, 6), D(w, 7), D(w, 8)), (D(w, 9), D(w, 10), D(w, 11))));
+        foreach (var w in Items(root[1]))
+            if (w.ValueKind == JsonValueKind.Array && w.GetArrayLength() >= 11)
+                r.Impacts.Add(new DcsImpact(S(w, 0), S(w, 1), (int)D(w, 2), D(w, 3), D(w, 4), D(w, 5), D(w, 6), D(w, 7),
+                    (D(w, 8), D(w, 9), D(w, 10)), int.TryParse(S(w, 11), out int hit) ? hit : -1));
+        foreach (var g in Items(root[2]))
+            if (g.ValueKind == JsonValueKind.Array && g.GetArrayLength() >= 2) r.Guns.Add((S(g, 0), S(g, 1)));
+        foreach (var d in Items(root[3])) r.Dead.Add(d.ValueKind == JsonValueKind.String ? d.GetString() ?? "" : d.ToString());
+        return r;
+    }
+
+    /// <summary>Puts Arma's explosions, hits, smoke and laser/IR spots into DCS.</summary>
+    public Task CombatAsync(IReadOnlyList<DcsLua.Boom> booms, IReadOnlyList<(string UnitId, double Power)> hits,
+        IReadOnlyList<DcsLua.SmokeInfo> smoke, IReadOnlyList<DcsLua.SpotInfo>? spots, CancellationToken ct = default,
+        IReadOnlyList<string>? kills = null) =>
+        CallAsync(DcsLua.Combat(booms, hits, smoke, spots, kills), ct);
+
+    /// <summary>Makes the F10 map show exactly these Arma markers.</summary>
+    public Task SetMarksAsync(IEnumerable<DcsLua.MarkDraw> marks, CancellationToken ct = default) => CallAsync(DcsLua.Marks(marks), ct);
+
+    /// <summary>F10 marks players placed in DCS.</summary>
+    public async Task<List<DcsMark>> MarkPanelsAsync(CancellationToken ct = default)
+    {
+        string json = await CallAsync(DcsLua.Panels, ct);
+        var r = new List<DcsMark>();
+        using var doc = JsonDocument.Parse(json);
+        if (doc.RootElement.ValueKind != JsonValueKind.Array) return r;
+        foreach (var m in doc.RootElement.EnumerateArray())
+        {
+            if (m.ValueKind != JsonValueKind.Array || m.GetArrayLength() < 6) continue;
+            double D(int i) => m[i].ValueKind == JsonValueKind.Number ? m[i].GetDouble() : 0;
+            string S(int i) => m[i].ValueKind == JsonValueKind.String ? m[i].GetString() ?? "" : "";
+            r.Add(new DcsMark((int)D(0), (int)D(1), S(2), D(3), D(4), S(5)));
+        }
+        return r;
+    }
+
+    /// <summary>Sets DCS fog (visibility 0 = none). Does nothing on DCS versions without the fog scripting API.</summary>
+    public Task SetFogAsync(double visibility, double thickness, CancellationToken ct = default) =>
+        CallAsync(DcsLua.Fog(visibility, thickness), ct);
 
     /// <summary>Makes DCS show exactly these static objects. Returns how many are shown.</summary>
     public async Task<int> SetStaticsAsync(IEnumerable<DcsLua.Static> statics, CancellationToken ct = default)

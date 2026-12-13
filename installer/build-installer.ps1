@@ -1,6 +1,6 @@
-# Builds installer\Output\rSync-Setup-<version>.exe
+# Builds installer\Output\rSync Installer v<version>.exe
 #   1. checks GitHub for the newest DCS-gRPC and ACRE2 releases and refreshes installer\payload if they're newer
-#   2. publishes the app as one self-contained exe into installer\publish
+#   2. publishes the app and the updater (Update rSync.exe) as self-contained exes into installer\publish
 #   3. compiles installer\rSync.iss with Inno Setup
 # Run from anywhere:  powershell -ExecutionPolicy Bypass -File installer\build-installer.ps1
 
@@ -61,17 +61,24 @@ Refresh 'ACRE2' 'IDI-Systems/acre2' 'acre' {
     if ($p -like '*/plugin/acre2_win64.dll') { 'acre2_win64.dll' } else { $null }
 }
 
-# the app
-Write-Host 'Publishing rSync...'
-dotnet publish (Join-Path $repo 'CAS-Sync\CAS-Sync\rSync.csproj') -c Release -r win-x64 --self-contained true `
-    -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true `
-    -p:DebugType=none -p:GenerateDocumentationFile=false -o (Join-Path $here 'publish') -nologo -v q
-if ($LASTEXITCODE -ne 0) { throw 'dotnet publish failed' }
+# the app and the updater, each one self-contained exe
+foreach ($proj in @('CAS-Sync\CAS-Sync\rSync.csproj', 'CAS-Sync\rSync.Updater\rSync.Updater.csproj')) {
+    Write-Host "Publishing $proj..."
+    dotnet publish (Join-Path $repo $proj) -c Release -r win-x64 --self-contained true `
+        -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true `
+        -p:DebugType=none -p:GenerateDocumentationFile=false -o (Join-Path $here 'publish') -nologo -v q
+    if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed: $proj" }
+}
+
+# the version: <Version> in rSync.csproj, so it's only set in one place
+$version = ([xml](Get-Content (Join-Path $repo 'CAS-Sync\CAS-Sync\rSync.csproj'))).Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1
+if (-not $version) { throw 'No <Version> in rSync.csproj' }
+Write-Host "Version $version"
 
 # the installer
 $iscc = @("$env:LOCALAPPDATA\Programs\Inno Setup 7\ISCC.exe", "${env:ProgramFiles(x86)}\Inno Setup 7\ISCC.exe",
           "$env:ProgramFiles\Inno Setup 7\ISCC.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
 if (-not $iscc) { throw 'Inno Setup 7 not found' }
-& $iscc /Q (Join-Path $here 'rSync.iss')
+& $iscc /Q "/DAppVersion=$version" (Join-Path $here 'rSync.iss')
 if ($LASTEXITCODE -ne 0) { throw 'Inno Setup failed' }
 Get-ChildItem (Join-Path $here 'Output') | Format-Table Name, @{ n = 'MB'; e = { [math]::Round($_.Length / 1MB, 1) } }

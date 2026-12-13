@@ -16,6 +16,8 @@ using System.Windows.Interop;
 using rSync.Core;
 using rSync.Core.Dcs;
 using InputManager = rSync.Core.Input.InputManager;   // WPF has its own InputManager too
+using rSync.Core.Update;
+using System.Reflection;
 
 namespace rSync
 {
@@ -40,13 +42,14 @@ namespace rSync
         public MainWindow()
         {
             InitializeComponent();
+            Loaded += MainWindow_Loaded;
 
             Directory.CreateDirectory(System.IO.Path.GetDirectoryName(logPath)!);
             WriteLogToFile($"[{DateTime.Now:HH:mm:ss}] rSync started");
 
             lblConnectedAs.Content = "Not Connected!";
 
-            // settings tab: fill in the saved settings (loading = true so filling them in doesn't save)
+            // settings tab: fill in the saved settings 
             loading = true;
             var s = AppSettings.Current;
             txtPilotName.Text = s.PilotName;
@@ -62,7 +65,7 @@ namespace rSync
 
             StartInput();
 
-            // auto-connect: to the saved server on start, or to whatever a DCS server's rSync-AutoConnect hook sends
+            // auto-connect
             hookTimer.Tick += (_, _) => CheckAutoConnect();
             hookTimer.Start();
             Loaded += async (_, _) =>
@@ -70,6 +73,37 @@ namespace rSync
                 if (s.AutoConnect && s.ArmaAddress != "") await Connect(s.ArmaAddress, s.ArmaKey, s.SyncOnThisPc);
             };
             Closed += async (_, _) => await Disconnect();
+        }
+
+        private async void MainWindow_Loaded(object sender, RoutedEventArgs e)
+        {
+            ReleaseNo? latest = await UpdateChecker.GetLatestReleaseAsync(line => log.Add($"[{DateTime.Now:HH:mm:ss}] {line}"));
+
+            if (latest == null) { return; }
+
+            Version mine = Assembly.GetEntryAssembly()!.GetName().Version;
+            if (latest.Version > mine)
+            {
+                MessageBoxResult answer = MessageBox.Show(
+                    "rSync " + latest.Version + " is available! Would you like to update?\n\nCurrent version: " + mine,
+                    "rSync update",
+                    MessageBoxButton.YesNo);
+                if (answer == MessageBoxResult.Yes)
+                {
+                    // the updater sits next to rSync.exe; without it (e.g. running from Visual Studio) open the download instead
+                    string updater = System.IO.Path.Combine(AppContext.BaseDirectory, "Update rSync.exe");
+                    if (File.Exists(updater))
+                    {
+                        Process.Start(new ProcessStartInfo(updater) { UseShellExecute = true });
+                        Application.Current.Shutdown();
+                    }
+                    else
+                    {
+                        Process.Start(new ProcessStartInfo(latest.DownloadURL) { UseShellExecute = true });
+                    }
+                }
+            }
+
         }
 
         private async void btnConnect_Click(object sender, RoutedEventArgs e)
@@ -89,7 +123,6 @@ namespace rSync
             await Connect(txtArmaIP.Text, txtArmaPassword.Text, AppSettings.Current.SyncOnThisPc);
         }
 
-        // syncHere: also run the DCS unit sync on this PC (off when flying on a DCS multiplayer server)
         private async Task Connect(string address, string key, bool syncHere)
         {
             // make it so you can connect to the arma server, also split ips by a colon 
@@ -109,7 +142,7 @@ namespace rSync
                 });
                 sync.StatusChanged += s => Dispatcher.Invoke(() => ShowStatus(s));
                 sync.Log += line => Dispatcher.Invoke(() => { log.Add(line); WriteLogToFile(line); });
-                await sync.StartAsync();               // returns straight away, reconnects itself
+                await sync.StartAsync(); // returns straight away, reconnects itself
             }
             else
             {
@@ -270,7 +303,7 @@ namespace rSync
             AppSettings.Current.Save();
         }
 
-        // a radio's push-to-talk was pressed (down = true) or released (down = false)
+        // a radio's push-to-talk 
         private void Ptt(int radio, bool down)
         {
             if (acre == null) return;
@@ -278,7 +311,7 @@ namespace rSync
             else if (acre.Status.Transmitting == radio) acre.StopTransmit();
         }
 
-        // keyboard + HOTAS push-to-talk (SRS's DirectInput code in rSync.Core.Input). Needs this window's handle.
+        // keyboard + HOTAS push-to-talk 
         private void StartInput()
         {
             if (input != null) return;
@@ -295,14 +328,14 @@ namespace rSync
             for (int i = 0; i < 6; i++)
             {
                 bindTexts[i].Text = AppSettings.Current.Radio(i + 1).Ptt?.ToString() ?? "Not bound";
-                bindTexts[i].ToolTip = bindTexts[i].Text;     // full name when it's cut off
+                bindTexts[i].ToolTip = bindTexts[i].Text; // full name when it's cut off
             }
         }
 
         private async void btnSet_Click(object sender, RoutedEventArgs e)
         {
             if (input == null) return;
-            if (capture != null) { capture.Cancel(); return; }   // clicking Set again cancels
+            if (capture != null) { capture.Cancel(); return; } // clicking Set again cancels
 
             var button = (Button)sender;
             int radio = int.Parse((string)button.Tag);
@@ -313,7 +346,7 @@ namespace rSync
 
             capture = null;
             button.Content = "Set";
-            if (bind == null) return;             // cancelled or timed out
+            if (bind == null) return; // cancelled or timed out
 
             AppSettings.Current.Radio(radio).Ptt = bind;
             AppSettings.Current.Save();

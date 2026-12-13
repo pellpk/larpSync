@@ -27,6 +27,7 @@
 
   <ItemGroup>
     <None Include="Mapping\typemap.json" Link="typemap.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="Mapping\weapons.json" Link="weapons.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>

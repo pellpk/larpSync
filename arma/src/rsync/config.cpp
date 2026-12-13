@@ -4,8 +4,8 @@ class CfgPatches {
         author = "rakostar";
         units[] = {};
         weapons[] = {};
-        requiredVersion = 2.14;
-        requiredAddons[] = {"A3_Data_F", "A3_Functions_F"};
+        requiredVersion = 2.16;
+        requiredAddons[] = {"A3_Data_F", "A3_Functions_F", "A3_Weapons_F"};
     };
 };
 
@@ -19,6 +19,28 @@ class CfgFunctions {
             class server {};
             class client {};
             class acre {};
+            class combat {};
+            class combatPower {};
+            class combatGunSound {};
+            class units {};
+            class world {};
         };
+    };
+};
+
+class CfgAmmo {
+    class Bo_Mk82;
+    class rSync_Bomb_250: Bo_Mk82 {
+        indirectHit = 700;
+        indirectHitRange = 9;
+    };
+    class rSync_Bomb_1000: Bo_Mk82 {
+        indirectHit = 1600;
+        indirectHitRange = 16;
+    };
+    class rSync_Bomb_2000: Bo_Mk82 {
+        hit = 9000;
+        indirectHit = 2200;
+        indirectHitRange = 22;
     };
 };

@@ -2,7 +2,10 @@
 ; or run ISCC.exe rSync.iss. Output goes to installer\Output\.
 ; Before building, publish the app into installer\publish (see the [Files] section).
 
-#define AppVersion "0.4.0"
+; the version comes from rSync.csproj via build-installer.ps1 (/DAppVersion=...); this is only the fallback
+#ifndef AppVersion
+  #define AppVersion "0.5.0"
+#endif
 ; versions of the bundled DCS-gRPC and ACRE plugin (build-installer.ps1 keeps them up to date)
 #define AcreVersion GetVersionNumbersString("payload\acre\acre2_win64.dll")
 #define GrpcFile FileOpen("payload\dcs-grpc\release.txt")
@@ -20,7 +23,7 @@ DefaultDirName={localappdata}\Programs\rSync
 PrivilegesRequired=lowest
 DisableProgramGroupPage=yes
 OutputDir=Output
-OutputBaseFilename=rSync-Setup-{#AppVersion}
+OutputBaseFilename=rSync Installer v{#AppVersion}
 Compression=lzma2/max
 SolidCompression=yes
 UninstallDisplayIcon={app}\rSync.exe
@@ -34,7 +37,9 @@ Name: desktopicon; Description: "Desktop shortcut"
 
 [Files]
 Source: "publish\rSync.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "publish\Update rSync.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "publish\typemap.json"; DestDir: "{app}"; Flags: ignoreversion
+Source: "publish\weapons.json"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\LICENSE"; DestDir: "{app}"
 ; for DCS server admins, not installed into DCS
 Source: "..\dcs\Scripts\Hooks\rSync-AutoConnect.lua"; DestDir: "{app}\dcs-server"
@@ -47,10 +52,13 @@ Source: "payload\acre\acre2_win64.dll"; DestDir: "{code:AcreDir}"; Flags: ignore
 
 [Icons]
 Name: "{autoprograms}\rSync"; Filename: "{app}\rSync.exe"
+Name: "{autoprograms}\Update rSync"; Filename: "{app}\Update rSync.exe"
 Name: "{autodesktop}\rSync"; Filename: "{app}\rSync.exe"; Tasks: desktopicon
 
 [Run]
 Filename: "{app}\rSync.exe"; Description: "Start rSync"; Flags: nowait postinstall skipifsilent
+; after an update through Update rSync (silent install), start rSync again
+Filename: "{app}\rSync.exe"; Flags: nowait; Check: WizardSilent
 
 [Code]
 var
@@ -115,7 +123,14 @@ begin
   DcsPage := CreateInputDirPage(wpSelectTasks, 'DCS folder', 'Where is your DCS Saved Games folder?',
     'Pick the DCS folder inside Saved Games (the one with Config, Mods and Scripts in it).', False, '');
   DcsPage.Add('');
-  DcsPage.Values[0] := ExpandConstant('{param:DCSDIR|' + DefaultDcsDir + '}');   // /DCSDIR=... for silent installs
+  // /DCSDIR=... wins, then the folder picked last time (so silent updates go to the same place), then the default
+  DcsPage.Values[0] := ExpandConstant('{param:DCSDIR|' + GetPreviousData('DcsDir', DefaultDcsDir) + '}');
+end;
+
+// remember the DCS folder for the next install/update
+procedure RegisterPreviousData(PreviousDataKey: Integer);
+begin
+  SetPreviousData(PreviousDataKey, 'DcsDir', DcsPage.Values[0]);
 end;
 
 // only ask for the DCS folder if something goes into DCS

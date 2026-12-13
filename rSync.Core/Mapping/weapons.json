@@ -1,0 +1,25 @@
+{
+  "note": "DCS weapons -> Arma munitions. 'dcs': words looked for in the DCS weapon type name (any case). 'arma': Arma CfgAmmo classes, best first; the Arma server uses the first one it has. Not listed / none loaded: an Arma explosion sized from the DCS warhead. First match wins, so put specific entries above general ones.",
+  "entries": [
+    { "dcs": ["APKWS"],                                   "arma": ["M_PG_AT", "Rocket_04_HE_F"] },
+    { "dcs": ["M156", "WP"],                              "arma": ["Rocket_04_HE_F"] },
+    { "dcs": ["HYDRA", "M151", "M229", "MK151", "MK5", "ZUNI", "LAU"], "arma": ["Rocket_04_HE_F"] },
+    { "dcs": ["M261", "M255", "MK61", "M257"],            "arma": ["Rocket_04_AP_F"] },
+    { "dcs": ["S-8KOM", "S_8KOM", "S-5", "S_5"],          "arma": ["Rocket_03_AP_F"] },
+    { "dcs": ["S-8", "S_8", "S-13", "S_13", "S-24", "S_24", "S-25", "S_25"], "arma": ["Rocket_03_HE_F"] },
+    { "dcs": ["AGM-114", "AGM_114", "HELLFIRE", "VIKHR", "9M127", "ATAKA", "9M120", "SHTURM", "9M114"], "arma": ["M_Scalpel_AT"] },
+    { "dcs": ["AGM-65", "AGM_65", "MAVERICK"],            "arma": ["Missile_AGM_02_F"] },
+    { "dcs": ["KH-25", "KH25", "KH_25", "KH-29", "KH29", "KH_29"], "arma": ["Missile_AGM_01_F"] },
+    { "dcs": ["AGM-88", "AGM_88", "HARM"],                "arma": ["ammo_Missile_HARM"] },
+    { "dcs": ["KH-58", "KH58", "KH_58"],                  "arma": ["ammo_Missile_KH58"] },
+    { "dcs": ["GBU-39", "GBU_39"],                        "arma": ["ammo_Bomb_SDB"] },
+    { "dcs": ["GBU-12", "GBU_12", "GBU-16", "GBU_16", "GBU-54", "GBU_54"], "arma": ["Bo_GBU12_LGB"] },
+    { "dcs": ["CBU", "RBK", "BL755", "MK-20", "MK_20", "ROCKEYE"], "arma": ["BombCluster_01_Ammo_F", "BombCluster_02_Ammo_F"] },
+    { "dcs": ["MK-82", "MK_82", "MK82", "GBU-38", "GBU_38", "BDU-50", "FAB-250", "FAB_250", "KAB-250", "KAB_250"], "arma": ["Bo_Mk82"] },
+    { "dcs": ["AIM-9", "AIM_9", "AIM9"],                  "arma": ["ammo_Missile_BIM9X", "Missile_AA_04_F", "M_Air_AA"] },
+    { "dcs": ["AIM-120", "AIM_120", "AIM120"],            "arma": ["ammo_Missile_AMRAAM_D", "ammo_Missile_AMRAAM_C", "Missile_AA_03_F"] },
+    { "dcs": ["R-73", "R_73", "R-60", "R_60"],            "arma": ["ammo_Missile_AA_R73", "Missile_AA_04_F"] },
+    { "dcs": ["R-77", "R_77", "R-27", "R_27"],            "arma": ["ammo_Missile_AA_R77", "Missile_AA_03_F"] },
+    { "dcs": ["STINGER", "FIM-92", "IGLA", "9M39"],       "arma": ["M_Titan_AA"] }
+  ]
+}

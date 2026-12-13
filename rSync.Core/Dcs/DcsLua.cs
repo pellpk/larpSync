@@ -17,6 +17,12 @@ local A = rSync
 A.kinds = A.kinds or {}
 A.live = A.live or {}
 A.ctry = A.ctry or {}
+A.byId = A.byId or {}
+A.weapons = A.weapons or {}
+A.guns = A.guns or {}
+A.dead = A.dead or {}
+A.spotList = A.spotList or {}
+A.wn = A.wn or 0
 
 local function kindOf(u, cat)
   if cat == 0 then return "plane" end
@@ -54,8 +60,11 @@ function A.snap(ax0, ax1, az0, az1, gx0, gx1, gz0, gz1, ground)
                 local lat, lon = coord.LOtoLL(p.p)
                 local v = u:getVelocity()
                 local agl = p.p.y - land.getHeight({x = x, y = z})
+                local life = 1
+                pcall(function() life = math.max(0, u:getLife()) / math.max(1, u:getLife0()) end)
+                A.byId[tostring(u:getID())] = u
                 out[#out + 1] = { tostring(u:getID()), u:getTypeName(), side, kindOf(u, cat), lat, lon, p.p.y, agl,
-                  p.x.x, p.x.y, p.x.z, p.y.x, p.y.y, p.y.z, v.x, v.y, v.z, u:getPlayerName() or u:getName() or "" }
+                  p.x.x, p.x.y, p.x.z, p.y.x, p.y.y, p.y.z, v.x, v.y, v.z, u:getPlayerName() or u:getName() or "", life }
               end
             end
           end
@@ -83,19 +92,22 @@ local function countryFor(coal)
   return pick
 end
 
--- Arma units as static objects: { {name, type, coalition, x, z, heading rad}, ... }. Only re-placed when
--- they moved, anything not in the list is removed. Returns { placed this time, shown }.
+-- Arma units as static objects: { {name, type, coalition, x, z, heading rad, dead}, ... }. Only re-placed when
+-- they moved or died, anything not in the list is removed. Returns { placed this time, shown }.
 function A.statics(list)
   local seen, placed, shown = {}, 0, 0
   for _, s in ipairs(list) do
-    local name, typ, coal, x, z, h = s[1], s[2], s[3], s[4], s[5], s[6]
+    local name, typ, coal, x, z, h, dead = s[1], s[2], s[3], s[4], s[5], s[6], s[7] == true
     seen[name] = true
     local old = A.live[name]
-    if not old or old.t ~= typ or math.abs(old.x - x) > 1 or math.abs(old.z - z) > 1 or math.abs(old.h - h) > 0.05 then
+    -- also put back a copy DCS destroyed while the unit is still alive in Arma (Arma owns it), after a few
+    -- seconds so Arma has time to report it dead if the same weapon killed it there too
+    local revive = old and old.killed and not dead and timer.getTime() - old.killed > 4
+    if not old or revive or old.t ~= typ or old.dead ~= dead or math.abs(old.x - x) > 1 or math.abs(old.z - z) > 1 or math.abs(old.h - h) > 0.05 then
       local c = countryFor(coal)
       if c then
-        coalition.addStaticObject(c, { name = name, type = typ, x = x, y = z, heading = h, dead = false })
-        A.live[name] = { t = typ, x = x, z = z, h = h }
+        coalition.addStaticObject(c, { name = name, type = typ, x = x, y = z, heading = h, dead = dead })
+        A.live[name] = { t = typ, x = x, z = z, h = h, dead = dead }
         placed = placed + 1
       end
     end
@@ -111,12 +123,236 @@ function A.statics(list)
   return { placed, shown }
 end
 
+-- ---- combat: weapons, guns, deaths (DCS -> Arma)
+
+local function isAir(o)
+  local ok, d = pcall(function() return o:getDesc() end)
+  return ok and d and (d.category == Unit.Category.AIRPLANE or d.category == Unit.Category.HELICOPTER)
+end
+
+local function isUnit(o)
+  local ok, c = pcall(function() return Object.getCategory(o) end)
+  return ok and c == Object.Category.UNIT
+end
+
+function A.onEvent(e)
+  local ev = world.event
+  if e.id == ev.S_EVENT_SHOT and e.weapon then
+    local w = e.weapon
+    local d = w:getDesc() or {}
+    if d.category == Weapon.Category.SHELL then return end
+    local mass = 0
+    if d.warhead then mass = d.warhead.explosiveMass or d.warhead.mass or 0 end
+    A.wn = A.wn + 1
+    A.weapons[A.wn] = { w = w, t = w:getTypeName(), cat = d.category or 0, mass = mass, born = timer.getTime() }
+  elseif e.id == ev.S_EVENT_SHOOTING_START and e.initiator and isAir(e.initiator) then
+    A.guns[tostring(e.initiator:getID())] = e.weapon_name or ""
+  elseif e.id == ev.S_EVENT_SHOOTING_END and e.initiator then
+    A.guns[tostring(e.initiator:getID())] = nil
+  elseif e.id == ev.S_EVENT_HIT and e.weapon and e.target then
+    -- remember which Arma unit's copy a DCS weapon hit, so Arma can aim its own copy of the weapon at it
+    local ok, name = pcall(function() return e.target:getName() end)
+    if ok and type(name) == "string" and name:sub(1, 6) == "rSync_" then
+      for _, r in pairs(A.weapons) do
+        if r.w == e.weapon or (r.w.id_ and r.w.id_ == e.weapon.id_) then r.hit = name:sub(7) break end
+      end
+    end
+  elseif e.id == ev.S_EVENT_DEAD and e.initiator and not isUnit(e.initiator) then
+    local ok, name = pcall(function() return e.initiator:getName() end)
+    if ok and name and A.live[name] and not A.live[name].dead then A.live[name].killed = timer.getTime() end
+  elseif (e.id == ev.S_EVENT_DEAD or e.id == ev.S_EVENT_UNIT_LOST or e.id == ev.S_EVENT_CRASH)
+      and e.initiator and isUnit(e.initiator) then
+    local id = tostring(e.initiator:getID())
+    A.dead[#A.dead + 1] = id
+    A.guns[id] = nil
+  end
+end
+
+if not A.eh then
+  A.eh = {}
+  function A.eh:onEvent(e) pcall(A.onEvent, e) end
+  world.addEventHandler(A.eh)
+end
+
+-- { weapons in flight, impacts since last call, guns firing, units that died }
+function A.wsnap()
+  local fly, imp, guns, dead = {}, {}, {}, A.dead
+  A.dead = {}
+  local now = timer.getTime()
+  for id, r in pairs(A.weapons) do
+    if r.w:isExist() and now - r.born < 180 then
+      local p = r.w:getPosition()
+      local v = r.w:getVelocity()
+      r.lp, r.lv = p.p, v
+      local lat, lon = coord.LOtoLL(p.p)
+      fly[#fly + 1] = { id, r.t, r.cat, lat, lon, p.p.y, v.x, v.y, v.z, p.x.x, p.x.y, p.x.z }
+    else
+      if r.lp then
+        -- carry the last known position on to where it hit the ground
+        local ip, v = r.lp, r.lv
+        local sp = math.sqrt(v.x * v.x + v.y * v.y + v.z * v.z)
+        if sp > 1 then
+          -- only as far as it could have gone since the last look (0.1 s), so air bursts stay in the air
+          local hit = land.getIP(r.lp, { x = v.x / sp, y = v.y / sp, z = v.z / sp }, sp * 0.15 + 20)
+          if hit then ip = hit end
+        end
+        local lat, lon = coord.LOtoLL(ip)
+        local agl = ip.y - land.getHeight({ x = ip.x, y = ip.z })
+        imp[#imp + 1] = { id, r.t, r.cat, r.mass, lat, lon, ip.y, agl, v.x, v.y, v.z, r.hit or "" }
+      end
+      A.weapons[id] = nil
+    end
+  end
+  for uid, name in pairs(A.guns) do guns[#guns + 1] = { uid, name } end
+  return { fly, imp, guns, dead }
+end
+
+-- ---- combat: Arma -> DCS
+
+-- explosions: { {x, z, height above ground, power kg}, ... }
+function A.boom(list)
+  for _, b in ipairs(list) do
+    trigger.action.explosion({ x = b[1], y = land.getHeight({ x = b[1], y = b[2] }) + b[3], z = b[2] }, b[4])
+  end
+end
+
+-- hits on DCS units (gunfire on helicopters): { {unit id, power kg}, ... }
+function A.hit(list)
+  for _, h in ipairs(list) do
+    local u = A.byId[h[1]]
+    if u and u:isExist() then trigger.action.explosion(u:getPoint(), h[2]) end
+  end
+end
+
+-- Arma destroyed these DCS ground units/soldiers: a blast on each, and if that didn't do it, remove it
+function A.kill(list)
+  for _, id in ipairs(list) do
+    local u = A.byId[id]
+    if u and u:isExist() then
+      trigger.action.explosion(u:getPoint(), 60)
+      timer.scheduleFunction(function()
+        if u:isExist() then pcall(function() u:destroy() end) end
+      end, nil, timer.getTime() + 2)
+    end
+  end
+end
+
+-- smoke markers: { {x, z, colour 0 green 1 red 2 white 3 orange 4 blue}, ... }
+function A.smoke(list)
+  for _, s in ipairs(list) do
+    trigger.action.smoke({ x = s[1], y = land.getHeight({ x = s[1], y = s[2] }), z = s[2] }, s[3])
+  end
+end
+
+-- laser designators and IR pointers, the whole current list:
+-- { {key, 0 laser / 1 IR, source static name, px, py, pz, laser code}, ... }
+function A.spots(list)
+  local seen = {}
+  for _, s in ipairs(list) do
+    local key, kind, src, pt, code = s[1], s[2], s[3], { x = s[4], y = s[5], z = s[6] }, s[7]
+    seen[key] = true
+    local cur = A.spotList[key]
+    if cur and cur.kind == kind then
+      cur.spot:setPoint(pt)
+      if kind == 0 and cur.code ~= code then cur.spot:setCode(code) cur.code = code end
+    else
+      if cur then cur.spot:destroy() end
+      A.spotList[key] = nil
+      local o = StaticObject.getByName(src)
+      if not o then
+        for name, _ in pairs(A.live) do o = StaticObject.getByName(name) if o then break end end
+      end
+      if o then
+        local spot
+        if kind == 0 then spot = Spot.createLaser(o, { x = 0, y = 2, z = 0 }, pt, code)
+        else spot = Spot.createInfraRed(o, { x = 0, y = 2, z = 0 }, pt) end
+        A.spotList[key] = { spot = spot, kind = kind, code = code }
+      end
+    end
+  end
+  for key, cur in pairs(A.spotList) do
+    if not seen[key] then cur.spot:destroy() A.spotList[key] = nil end
+  end
+end
+
 function A.clear()
+  for key, cur in pairs(A.spotList) do cur.spot:destroy() end
+  A.spotList = {}
   for name, _ in pairs(A.live) do
     local o = StaticObject.getByName(name)
     if o then o:destroy() end
   end
   A.live = {}
+  return 0
+end
+
+-- ---- Arma map markers as F10 marks/drawings. list: {name, signature, coalition (-1 all), kind, text,
+-- {{x,z},...}, radius, {r,g,b,a}, filled}. Only changed markers are redrawn; missing ones are removed.
+A.amk = A.amk or {}
+A.mkid = A.mkid or 700000
+local function gp(p) return { x = p[1], y = land.getHeight({ x = p[1], y = p[2] }), z = p[2] } end
+function A.marks(list)
+  local seen = {}
+  for _, m in ipairs(list) do
+    local key, sig, coal, kind, text, pts, r, col, fill = m[1], m[2], m[3], m[4], m[5], m[6], m[7], m[8], m[9]
+    seen[key] = true
+    local old = A.amk[key]
+    if not old or old.sig ~= sig then
+      if old then for _, id in ipairs(old.ids) do pcall(trigger.action.removeMark, id) end end
+      local ids = {}
+      local function nid() A.mkid = A.mkid + 1 ids[#ids + 1] = A.mkid return A.mkid end
+      local fc = { col[1], col[2], col[3], fill and 0.25 or 0 }
+      pcall(function()
+        if kind == 0 then
+          if coal < 0 then trigger.action.markToAll(nid(), text, gp(pts[1]), true)
+          else trigger.action.markToCoalition(nid(), text, gp(pts[1]), coal, true) end
+        elseif kind == 1 then
+          for i = 1, #pts - 1 do trigger.action.lineToAll(coal, nid(), gp(pts[i]), gp(pts[i + 1]), col, 1, true, "") end
+        elseif kind == 2 then
+          trigger.action.circleToAll(coal, nid(), gp(pts[1]), r, col, fc, 1, true, "")
+        elseif kind == 3 then
+          trigger.action.quadToAll(coal, nid(), gp(pts[1]), gp(pts[2]), gp(pts[3]), gp(pts[4]), col, fc, 1, true, "")
+        end
+      end)
+      A.amk[key] = { sig = sig, ids = ids }
+    end
+  end
+  for key, v in pairs(A.amk) do
+    if not seen[key] then
+      for _, id in ipairs(v.ids) do pcall(trigger.action.removeMark, id) end
+      A.amk[key] = nil
+    end
+  end
+  return 0
+end
+
+-- ---- F10 marks players placed: { {id, coalition, text, lat, lon, author}, ... } (not the ones rSync made)
+function A.panels()
+  local out = {}
+  local ok, list = pcall(world.getMarkPanels)
+  if not ok or type(list) ~= "table" then return out end
+  for _, m in ipairs(list) do
+    if m.idx and m.idx < 700000 and m.pos then
+      local lat, lon = coord.LOtoLL(m.pos)
+      local author = ""
+      if type(m.author) == "string" then author = m.author
+      elseif m.initiator then pcall(function() author = m.initiator:getPlayerName() or "" end) end
+      out[#out + 1] = { m.idx, m.coalition or -1, m.text or "", lat, lon, author }
+    end
+  end
+  return out
+end
+
+-- ---- fog (the only weather DCS can change during a mission). vis 0 = no fog.
+function A.fog(vis, thick)
+  if not world.weather or not world.weather.setFogVisibilityDistance then return "nofog" end
+  if vis <= 0 then
+    world.weather.setFogVisibilityDistance(0)
+    world.weather.setFogThickness(0)
+  else
+    world.weather.setFogThickness(thick)
+    world.weather.setFogVisibilityDistance(vis)
+  end
   return 0
 end
 
@@ -132,7 +368,7 @@ return "ok"
     /// <param name="X">DCS x (north).</param>
     /// <param name="Z">DCS z (east).</param>
     /// <param name="HeadingRad">DCS map heading in radians.</param>
-    public sealed record Static(string Name, string Type, int Coalition, double X, double Z, double HeadingRad);
+    public sealed record Static(string Name, string Type, int Coalition, double X, double Z, double HeadingRad, bool Dead = false);
 
     /// <summary>Places/moves/removes the statics so DCS shows exactly this list.</summary>
     public static string Statics(IEnumerable<Static> list)
@@ -143,11 +379,67 @@ return "ok"
         {
             if (!first) sb.Append(',');
             sb.Append('{').Append(Str(s.Name)).Append(',').Append(Str(s.Type)).Append(',').Append(s.Coalition)
-              .Append(',').Append(N(s.X)).Append(',').Append(N(s.Z)).Append(',').Append(N(s.HeadingRad)).Append('}');
+              .Append(',').Append(N(s.X)).Append(',').Append(N(s.Z)).Append(',').Append(N(s.HeadingRad))
+              .Append(',').Append(s.Dead ? "true" : "false").Append('}');
             first = false;
         }
         return sb.Append("})").ToString();
     }
+
+    /// <summary>Weapons in flight, impacts, guns firing and deaths since the last call.</summary>
+    public const string WSnap = "if not rSync or not rSync.wsnap then return \"noinit\" end return rSync.wsnap()";
+
+    /// <summary>An explosion for <see cref="Combat"/>: DCS x/z, height above ground, power in kg.</summary>
+    public sealed record Boom(double X, double Z, double Agl, double Power);
+    /// <summary>A laser spot (Kind 0, with Code) or IR pointer (Kind 1) for <see cref="Combat"/>.</summary>
+    public sealed record SpotInfo(string Key, int Kind, string Source, double X, double Y, double Z, int Code);
+    /// <summary>A smoke marker: Colour 0 green, 1 red, 2 white, 3 orange, 4 blue.</summary>
+    public sealed record SmokeInfo(double X, double Z, int Colour);
+
+    /// <summary>
+    /// One call for everything Arma did to DCS since last time: explosions, hits on DCS units, smoke, and the full
+    /// current list of laser/IR spots (null = leave the spots as they are).
+    /// </summary>
+    public static string Combat(IReadOnlyList<Boom> booms, IReadOnlyList<(string UnitId, double Power)> hits,
+        IReadOnlyList<SmokeInfo> smoke, IReadOnlyList<SpotInfo>? spots, IReadOnlyList<string>? kills = null)
+    {
+        var sb = new StringBuilder("if not rSync or not rSync.boom then return \"noinit\" end ");
+        if (booms.Count > 0)
+            sb.Append("rSync.boom({").Append(string.Join(",", booms.Select(b => $"{{{N(b.X)},{N(b.Z)},{N(b.Agl)},{N(b.Power)}}}"))).Append("}) ");
+        if (hits.Count > 0)
+            sb.Append("rSync.hit({").Append(string.Join(",", hits.Select(h => $"{{{Str(h.UnitId)},{N(h.Power)}}}"))).Append("}) ");
+        if (kills is { Count: > 0 })
+            sb.Append("rSync.kill({").Append(string.Join(",", kills.Select(Str))).Append("}) ");
+        if (smoke.Count > 0)
+            sb.Append("rSync.smoke({").Append(string.Join(",", smoke.Select(s => $"{{{N(s.X)},{N(s.Z)},{s.Colour}}}"))).Append("}) ");
+        if (spots != null)
+            sb.Append("rSync.spots({").Append(string.Join(",", spots.Select(s =>
+                $"{{{Str(s.Key)},{s.Kind},{Str(s.Source)},{N(s.X)},{N(s.Y)},{N(s.Z)},{s.Code}}}"))).Append("}) ");
+        return sb.Append("return 0").ToString();
+    }
+
+    /// <summary>An Arma marker as F10 drawing for <see cref="Marks"/>. Coalition -1 everyone, 0 neutral, 1 red, 2 blue.
+    /// Kind 0 mark (1 point), 1 line, 2 circle (centre + Radius), 3 quad (4 corners). Points are DCS (x, z).</summary>
+    public sealed record MarkDraw(string Name, string Signature, int Coalition, int Kind, string Text,
+        IReadOnlyList<(double X, double Z)> Points, double Radius, double[] Rgba, bool Filled);
+
+    /// <summary>Makes the F10 map show exactly these Arma markers.</summary>
+    public static string Marks(IEnumerable<MarkDraw> list)
+    {
+        var sb = new StringBuilder("if not rSync or not rSync.marks then return \"noinit\" end return rSync.marks({");
+        sb.Append(string.Join(",", list.Select(m =>
+            $"{{{Str(m.Name)},{Str(m.Signature)},{m.Coalition},{m.Kind},{Str(m.Text)}," +
+            $"{{{string.Join(",", m.Points.Select(p => $"{{{N(p.X)},{N(p.Z)}}}"))}}},{N(m.Radius)}," +
+            $"{{{string.Join(",", m.Rgba.Select(N))}}},{(m.Filled ? "true" : "false")}}}")));
+        return sb.Append("})").ToString();
+    }
+
+    /// <summary>F10 marks placed by players: {id, coalition, text, lat, lon, author}.</summary>
+    public const string Panels = "if not rSync or not rSync.panels then return \"noinit\" end return rSync.panels()";
+
+    /// <summary>Sets DCS fog: visibility in metres (0 = no fog) and thickness in metres.</summary>
+    public static string Fog(double visibility, double thickness) =>
+        $"if not rSync or not rSync.fog then return \"noinit\" end return rSync.fog({N(visibility)},{N(thickness)})";
 
     /// <summary>Removes every static rSync placed.</summary>
     public const string Clear = "if rSync then return rSync.clear() end return 0";

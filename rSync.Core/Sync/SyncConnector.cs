@@ -25,12 +25,16 @@ public sealed class SyncSettings
     public double AirMarginKm { get; set; } = 60;
     /// <summary>Show Arma infantry in DCS (as static soldiers).</summary>
     public bool ArmaInfantryToDcs { get; set; } = true;
-    /// <summary>Show Arma civilians in DCS.</summary>
+    /// <summary>Show Arma civilian people in DCS. Civilian vehicles always go; DCS has no unarmed person model, so
+    /// civilians would show as armed insurgents.</summary>
     public bool ArmaCiviliansToDcs { get; set; } = false;
     /// <summary>DCS coalition for Arma's independent side: 1 red, 2 blue, 0 neutral.</summary>
     public int IndependentCoalition { get; set; } = 1;
     /// <summary>typemap.json to use (default: the one next to the app).</summary>
     public string? TypeMapPath { get; set; }
+    /// <summary>Saved Games\DCS folder of the DCS this runs next to (null: find it). On a DCS server, used to give
+    /// each mission Arma's time and weather when it loads.</summary>
+    public string? DcsSavedGames { get; set; }
 }
 
 /// <summary>A snapshot of <see cref="SyncConnector"/>'s state, sent with every change.</summary>
@@ -61,7 +65,22 @@ public sealed class SyncConnector : IAsyncDisposable
     private readonly ArmaLink _arma = new();
     private readonly ConcurrentDictionary<string, ArmaClassInfo> _classes = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentQueue<ArmaUnit> _incoming = new();
-    private volatile List<ArmaUnit>? _batch;
+    // Arma's units as last heard: replaced by each once-a-second batch, moving vehicles updated 10 times a second
+    private readonly ConcurrentDictionary<int, ArmaUnit> _armaNow = new();
+    private volatile bool _armaDirty;
+
+    // Arma -> DCS combat, collected from Arma's messages and sent with the next update
+    private readonly ConcurrentQueue<ArmaBoom> _booms = new();
+    private readonly ConcurrentQueue<string> _kills = new();
+    private readonly WeaponMap _weapons;
+    private readonly ConcurrentDictionary<string, double> _hits = new();
+    private readonly ConcurrentQueue<(ArmaVec Pos, int Colour)> _smoke = new();
+    private volatile List<ArmaSpot>? _spots;
+    private volatile List<ArmaMarker>? _markers, _markersLast;
+    private volatile ArmaEnv? _env;
+    private (double Visibility, double Thickness) _fogSent = (-1, -1);
+    private string _dcsMarksSent = "";
+    private int _patchedLoad;
 
     private SyncStatus _status = new(LinkState.Off, "", LinkState.Off, "", "", "", "", 0, 0);
 
@@ -77,14 +96,30 @@ public sealed class SyncConnector : IAsyncDisposable
     {
         _s = settings;
         _map = TypeMap.Load(settings.TypeMapPath);
+        _weapons = WeaponMap.Load(settings.TypeMapPath is { } tm ? Path.Combine(Path.GetDirectoryName(tm) ?? "", "weapons.json") : null);
+        _arma.UnitKilled += id => _kills.Enqueue(id);
         _arma.ClassReceived += c => { _classes[c.Class] = c; _map.ClearCache(c.Class); };
         _arma.UnitReceived += u => _incoming.Enqueue(u);
+        _arma.FastUnitReceived += u =>
+        {
+            if (!_armaNow.ContainsKey(u.Id)) return;      // new units come with the next batch
+            _armaNow[u.Id] = u;
+            _armaDirty = true;
+        };
         _arma.BatchFinished += (_, _) =>
         {
             var list = new List<ArmaUnit>();
             while (_incoming.TryDequeue(out var u)) list.Add(u);
-            _batch = list;
+            _armaNow.Clear();
+            foreach (var u in list) _armaNow[u.Id] = u;
+            _armaDirty = true;
         };
+        _arma.Boom += b => { if (_booms.Count < 200) _booms.Enqueue(b); };
+        _arma.UnitHit += (id, power) => _hits.AddOrUpdate(id, power, (_, old) => old + power);
+        _arma.Smoke += (pos, colour) => _smoke.Enqueue((pos, colour));
+        _arma.Spots += list => _spots = list;
+        _arma.Markers += list => { _markers = list; _markersLast = list; };
+        _arma.Env += env => _env = env;
         _arma.Hello += h =>
         {
             Set(s => s with { ArmaWorld = h.World, ArmaMission = h.Mission });
@@ -185,9 +220,17 @@ public sealed class SyncConnector : IAsyncDisposable
         int hz = Math.Clamp(_s.UpdatesPerSecond, 1, 30);
         var period = TimeSpan.FromSeconds(1.0 / hz);
         var typesSent = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var weaponTypesSent = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        void WeaponType(string t) { if (t != "" && weaponTypesSent.Add(t)) _arma.SendWeaponType(t, _weapons.ForDcs(t)); }
         var airLast = new HashSet<string>();
+        bool weaponsShown = false, gunsFiring = false;
         var groundLast = new HashSet<string>();
         long tick = 0;
+        // a new DCS connection is usually a new mission: draw the markers and set the fog again
+        _markers = _markersLast;
+        _fogSent = (-1, -1);
+        _dcsMarksSent = "";
+        _patchedLoad = 0;
 
         while (!ct.IsCancellationRequested)
         {
@@ -209,7 +252,7 @@ public sealed class SyncConnector : IAsyncDisposable
                 var up = Bekaa.DcsVectorToArma(u.Up.X, u.Up.Y, u.Up.Z, u.Lat, u.Lon);
                 var vel = Bekaa.DcsVectorToArma(u.Velocity.X, u.Velocity.Y, u.Velocity.Z, u.Lat, u.Lon);
                 int side = u.Coalition switch { 2 => 1, 1 => 0, _ => 3 };
-                _arma.SendUnit(new DcsUnitForArma(u.Id, u.Type, side, new ArmaVec(x, y, u.Alt), dir, up, vel, u.Name, u.Agl));
+                _arma.SendUnit(new DcsUnitForArma(u.Id, u.Type, side, new ArmaVec(x, y, u.Alt), dir, up, vel, u.Name, u.Agl, u.Life));
                 (u.Kind is "plane" or "heli" ? airNow : groundNow).Add(u.Id);
             }
             foreach (var id in airLast.Where(id => !airNow.Contains(id))) _arma.SendGone(id);
@@ -220,10 +263,49 @@ public sealed class SyncConnector : IAsyncDisposable
                 groundLast = groundNow;
             }
 
-            // ---- Arma -> DCS, whenever Arma finished a batch (once a second)
+            // ---- DCS combat -> Arma: weapons in flight, impacts, guns, deaths
+            var combat = await _dcs.CombatSnapAsync(ct);
+            var flying = new List<DcsWeaponForArma>();
+            foreach (var w in combat.Flying)
+            {
+                var (wx, wy) = Bekaa.ToArma(w.Lat, w.Lon);
+                if (!Bekaa.OnMap(wx, wy, _s.AirMarginKm * 1000)) continue;
+                WeaponType(w.Type);
+                flying.Add(new DcsWeaponForArma(w.Id, w.Category, new ArmaVec(wx, wy, w.Alt),
+                    Bekaa.DcsVectorToArma(w.Velocity.X, w.Velocity.Y, w.Velocity.Z, w.Lat, w.Lon),
+                    Bekaa.DcsVectorToArma(w.Forward.X, w.Forward.Y, w.Forward.Z, w.Lat, w.Lon), w.Type));
+            }
+            if (flying.Count > 0 || weaponsShown) _arma.SendWeapons(flying);
+            weaponsShown = flying.Count > 0;
+            foreach (var i in combat.Impacts)
+            {
+                var (ix, iy) = Bekaa.ToArma(i.Lat, i.Lon);
+                if (!Bekaa.OnMap(ix, iy)) continue;
+                bool wp = i.Type.Contains("M156", StringComparison.OrdinalIgnoreCase) || i.Type.Contains("WP", StringComparison.Ordinal)
+                          || i.Type.Contains("SMOKE", StringComparison.OrdinalIgnoreCase) || i.Type.Contains("SMK", StringComparison.OrdinalIgnoreCase);
+                WeaponType(i.Type);
+                _arma.SendImpact(i.Id, i.Category, i.ExplosiveKg, new ArmaVec(ix, iy, i.Alt), i.Agl,
+                    Bekaa.DcsVectorToArma(i.Velocity.X, i.Velocity.Y, i.Velocity.Z, i.Lat, i.Lon), wp, i.Type, i.HitArmaId);
+            }
+            var guns = combat.Guns.Select(g => { var (cal, rps) = Gun(g.Gun); return (g.UnitId, cal, rps); }).ToList();
+            if (guns.Count > 0 || gunsFiring) _arma.SendGuns(guns);
+            gunsFiring = guns.Count > 0;
+            foreach (var id in combat.Dead) _arma.SendDead(id);
+
+            // ---- Arma combat -> DCS: explosions, hits on DCS units, smoke, lasers/IR pointers
+            await SendCombatToDcsAsync(ct);
+
+            // ---- map markers both ways, fog, mission time (once a second)
+            if (ground) await WorldAsync(ct);
+
+            // ---- Arma -> DCS: every update something changed (moving vehicles 10 times a second, the rest once a second).
+            // DCS only re-places the statics that actually moved.
             int toDcs = _status.UnitsToDcs;
-            var batch = Interlocked.Exchange(ref _batch, null);
-            if (batch != null) toDcs = await _dcs.SetStaticsAsync(ToStatics(batch), ct);
+            if (_armaDirty)
+            {
+                _armaDirty = false;
+                toDcs = await _dcs.SetStaticsAsync(ToStatics(_armaNow.Values.ToList()), ct);
+            }
 
             int toArma = airLast.Count + groundLast.Count;
             if (toArma != _status.UnitsToArma || toDcs != _status.UnitsToDcs)
@@ -235,23 +317,165 @@ public sealed class SyncConnector : IAsyncDisposable
         }
     }
 
+    // calibre (mm) and real rate of fire of a DCS gun, from its name
+    private static (int Calibre, int Rps) Gun(string name)
+    {
+        string n = name.ToUpperInvariant();
+        if (n.Contains("GAU-8") || n.Contains("GAU_8") || n.Contains("GAU8")) return (30, 65);
+        if (n.Contains("M230")) return (30, 10);
+        if (n.Contains("GSH-30") || n.Contains("GSH_30") || n.Contains("30MM") || n.Contains("DEFA") || n.Contains("ADEN")) return (30, 30);
+        if (n.Contains("GAU-12") || n.Contains("GAU_12") || n.Contains("25MM")) return (25, 60);
+        if (n.Contains("M61") || n.Contains("20MM") || n.Contains("M197") || n.Contains("GAU-4")) return (20, 100);
+        if (n.Contains("GSH-23") || n.Contains("23MM")) return (23, 60);
+        if (n.Contains("M134") || n.Contains("GAU-17") || n.Contains("7.62") || n.Contains("M60") || n.Contains("PKT")) return (8, 50);
+        if (n.Contains("GAU-19") || n.Contains("M2") || n.Contains("12.7") || n.Contains("50")) return (13, 20);
+        return (20, 50);
+    }
+
+    private async Task SendCombatToDcsAsync(CancellationToken ct)
+    {
+        var booms = new List<DcsLua.Boom>();
+        while (booms.Count < 30 && _booms.TryDequeue(out var b))
+        {
+            var (bx, bz) = Bekaa.ArmaToDcs(b.Pos.X, b.Pos.Y);
+            booms.Add(new DcsLua.Boom(bx, bz, Math.Max(0, b.Agl), Math.Clamp(b.Power, 0.5, 1000)));
+        }
+        var hits = new List<(string, double)>();
+        foreach (var id in _hits.Keys.ToList())
+            if (_hits.TryRemove(id, out var p)) hits.Add((id, Math.Clamp(p, 0.2, 50)));
+        var smoke = new List<DcsLua.SmokeInfo>();
+        while (_smoke.TryDequeue(out var sm))
+        {
+            var (sx, sz) = Bekaa.ArmaToDcs(sm.Pos.X, sm.Pos.Y);
+            smoke.Add(new DcsLua.SmokeInfo(sx, sz, sm.Colour));
+        }
+        List<DcsLua.SpotInfo>? spots = null;
+        var armaSpots = Interlocked.Exchange(ref _spots, null);
+        if (armaSpots != null)
+            spots = armaSpots.Select(s =>
+            {
+                var (px, pz) = Bekaa.ArmaToDcs(s.Point.X, s.Point.Y);
+                return new DcsLua.SpotInfo(s.Key, s.Kind, "rSync_" + s.SourceId, px, s.Point.Z, pz, s.Code);
+            }).ToList();
+        var kills = new List<string>();
+        while (_kills.TryDequeue(out var k)) kills.Add(k);
+        if (booms.Count + hits.Count + smoke.Count + kills.Count > 0 || spots != null)
+            await _dcs.CombatAsync(booms, hits, smoke, spots, ct, kills);
+    }
+
+    private int Coalition(int armaSide) => armaSide switch { 0 => 1, 1 => 2, 2 => _s.IndependentCoalition, _ => 0 };
+
+    private async Task WorldAsync(CancellationToken ct)
+    {
+        // Arma player markers (and cTab/BCE ones) -> F10 map
+        var markers = Interlocked.Exchange(ref _markers, null);
+        if (markers != null) await _dcs.SetMarksAsync(markers.Select(ToMarkDraw).OfType<DcsLua.MarkDraw>().ToList(), ct);
+
+        // F10 marks -> Arma map (and cTab)
+        var marks = new List<DcsMarkForArma>();
+        foreach (var p in await _dcs.MarkPanelsAsync(ct))
+        {
+            var (x, y) = Bekaa.ToArma(p.Lat, p.Lon);
+            if (!Bekaa.OnMap(x, y)) continue;
+            var sides = p.Coalition switch
+            {
+                1 or 2 => new[] { p.Coalition == 2 ? 1 : 0 }.Concat(_s.IndependentCoalition == p.Coalition ? new[] { 2 } : Array.Empty<int>()).ToArray(),
+                _ => new[] { 0, 1, 2, 3 },
+            };
+            marks.Add(new DcsMarkForArma(p.Id, sides, p.Coalition, p.Text, x, y, p.Author));
+        }
+        string sig = string.Join("|", marks.Select(m => $"{m.Id};{m.Coalition};{m.Text};{m.X:0};{m.Y:0};{m.Author}"));
+        if (sig != _dcsMarksSent)
+        {
+            _dcsMarksSent = sig;
+            _arma.SendDcsMarks(marks);
+        }
+
+        var env = _env;
+        if (env == null) return;
+
+        // fog follows Arma live
+        var fog = MissionPatch.Fog(env.Fog, env.FogDecay, env.FogBase);
+        if (fog != _fogSent)
+        {
+            _fogSent = fog;
+            await _dcs.SetFogAsync(fog.Visibility, fog.Thickness, ct);
+        }
+
+        // time of day, date and clouds: only when a mission has just loaded on a DCS server
+        var hs = HookStatus.Read(_s.DcsSavedGames);
+        if (hs is not { IsCurrent: true, Server: true, Multiplayer: true, WantPatch: true } || hs.LoadId == _patchedLoad
+            || hs.MissionFile == "" || !File.Exists(hs.MissionFile) || hs.Folder == "") return;
+        _patchedLoad = hs.LoadId;
+        try
+        {
+            string dir = Path.Combine(hs.Folder, "rSync");
+            string path = MissionPatch.Write(hs.MissionFile, Path.Combine(dir, "missions"), env);
+            File.WriteAllText(Path.Combine(dir, "load.txt"), $"{hs.LoadId}|{path}");
+            Write(env.Date.Length >= 5
+                ? $"DCS: reloading the mission with Arma's time {env.Date[3]:00}:{env.Date[4]:00} and weather"
+                : "DCS: reloading the mission with Arma's weather");
+        }
+        catch (Exception e) { Write("DCS: couldn't give the mission Arma's time and weather: " + e.Message); }
+    }
+
+    private DcsLua.MarkDraw? ToMarkDraw(ArmaMarker m)
+    {
+        int coal = m.Side < 0 ? -1 : Coalition(m.Side);
+        var rgba = m.Rgba.Length >= 4 ? m.Rgba.Take(4).ToArray() : new[] { 0.0, 0, 0, 1 };
+        (double, double) D(double x, double y) => Bekaa.ArmaToDcs(x, y);
+        var pts = new List<(double X, double Z)>();
+        double radius = 0;
+        if (m.Points.Length < 2) return null;
+        double cx = m.Points[0], cy = m.Points[1];
+        switch (m.Kind)
+        {
+            case 0:
+                pts.Add(D(cx, cy));
+                break;
+            case 1:
+                for (int i = 0; i + 1 < m.Points.Length; i += 2) pts.Add(D(m.Points[i], m.Points[i + 1]));
+                if (pts.Count < 2) return null;
+                break;
+            case 2:
+                pts.Add(D(cx, cy));
+                radius = (Math.Abs(m.SizeA) + Math.Abs(m.SizeB)) / 2;
+                break;
+            case 3:
+                double a = m.Dir * Math.PI / 180, cos = Math.Cos(a), sin = Math.Sin(a);
+                foreach (var (ox, oy) in new[] { (-m.SizeA, m.SizeB), (m.SizeA, m.SizeB), (m.SizeA, -m.SizeB), (-m.SizeA, -m.SizeB) })
+                    pts.Add(D(cx + ox * cos + oy * sin, cy - ox * sin + oy * cos));
+                break;
+            default:
+                return null;
+        }
+        if (!Bekaa.OnMap(cx, cy)) return null;
+        string sig = FormattableString.Invariant(
+            $"{coal}|{m.Kind}|{m.Text}|{string.Join(",", m.Points)}|{m.SizeA}|{m.SizeB}|{m.Dir}|{string.Join(",", rgba)}|{m.Filled}");
+        return new DcsLua.MarkDraw(m.Name, sig, coal, m.Kind, m.Text, pts, radius, rgba, m.Filled);
+    }
+
+    private const double LeadSeconds = 0.2;
+
     private IEnumerable<DcsLua.Static> ToStatics(List<ArmaUnit> units)
     {
         foreach (var u in units)
         {
             if (u.Kind is "plane" or "heli" or "boat") continue;          // statics can't fly; no water here
             if (u.Kind == "man" && !_s.ArmaInfantryToDcs) continue;
-            if (u.Side == 3 && !_s.ArmaCiviliansToDcs) continue;
+            if (u.Side == 3 && u.Kind == "man" && !_s.ArmaCiviliansToDcs) continue;
             if (u.Side < 0) continue;
             if (!Bekaa.OnMap(u.Pos.X, u.Pos.Y)) continue;
-            int coal = u.Side switch { 0 => 1, 1 => 2, 2 => _s.IndependentCoalition, _ => 0 };
+            int coal = Coalition(u.Side);
             string coalName = coal switch { 1 => "red", 2 => "blue", _ => "neutral" };
             _classes.TryGetValue(u.Type, out var info);
             string type = _map.ToDcs(u.Type, u.Kind, coalName, info);
             if (type == "") continue;
-            var (dx, dz) = Bekaa.ArmaToDcs(u.Pos.X, u.Pos.Y);
+            // a little ahead along its velocity, so in DCS it's where it is now and not where it was when Arma sent it
+            var pos = u.Velocity is { } v ? new ArmaVec(u.Pos.X + v.X * LeadSeconds, u.Pos.Y + v.Y * LeadSeconds, u.Pos.Z) : u.Pos;
+            var (dx, dz) = Bekaa.ArmaToDcs(pos.X, pos.Y);
             double heading = Bekaa.ArmaDirToDcsHeading(u.Dir, u.Pos.X, u.Pos.Y) * Math.PI / 180;
-            yield return new DcsLua.Static("rSync_" + u.Id, type, coal, dx, dz, heading);
+            yield return new DcsLua.Static("rSync_" + u.Id, type, coal, dx, dz, heading, u.Dead);
         }
     }
 

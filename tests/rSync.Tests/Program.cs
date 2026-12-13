@@ -97,6 +97,87 @@ for (int i = 0; i < 40 && got.Count < 2; i++)
 Check("Arma gets the type", got.Any(g => g.Contains("[\"type\",\"F-16C_50\",\"plane\",[\"AG_F16C\"]")), got.FirstOrDefault() ?? "");
 Check("Arma gets the unit (string id, quotes doubled)", got.Any(g => g.Contains("[\"u\",\"16777472\",\"F-16C_50\",1,[1,2,3]") && g.Contains("\"Viper 1-1 \"\"quoted\"\"\"")), got.LastOrDefault() ?? "");
 
+// ---- combat: Arma -> app (explosion, hit, smoke, lasers) and app -> Arma (weapons, impact, guns, dead)
+ArmaBoom? boom = null; (string, double)? hitd = null; (ArmaVec, int)? smokeGot = null; List<ArmaSpot>? spotsGot = null;
+link.Boom += b => boom = b;
+link.UnitHit += (id, p) => hitd = (id, p);
+link.Smoke += (p, c) => smokeGot = (p, c);
+link.Spots += l => spotsGot = l;
+Call("send", "[\"boom\",[100,200,950.5],0.5,66]");
+Call("send", "[\"hitd\",\"16777472\",0.6]");
+Call("send", "[\"smoke\",[10,20,30],1]");
+Call("send", "[\"lz\",[[\"L2:5\",0,[1,2,3],[10,20,30],1688,42],[\"I2:7\",1,[1,2,3],[11,21,31],0,-1]]]");
+for (int i = 0; i < 40 && (boom == null || spotsGot == null || smokeGot == null || hitd == null); i++) await Task.Delay(25);
+Check("app gets Arma explosion", boom != null && Math.Abs(boom.Power - 66) < 1e-9 && Math.Abs(boom.Pos.Z - 950.5) < 1e-9, $"{boom}");
+Check("app gets hit on DCS unit", hitd?.Item1 == "16777472" && Math.Abs(hitd.Value.Item2 - 0.6) < 1e-9, $"{hitd}");
+Check("app gets smoke", smokeGot?.Item2 == 1, $"{smokeGot}");
+Check("app gets laser + IR spots", spotsGot?.Count == 2 && spotsGot[0].Code == 1688 && spotsGot[0].SourceId == 42 && spotsGot[1].Kind == 1, spotsGot == null ? "" : string.Join(" ", spotsGot));
+
+link.SendWeapons(new[] { new DcsWeaponForArma("7", 3, new ArmaVec(1, 2, 3), new ArmaVec(0, 0, -100), new ArmaVec(0, 0, -1), "GBU_12") });
+link.SendImpact("7", 3, 87, new ArmaVec(1, 2, 3), 0.5, new ArmaVec(0, 0, -100), false, "GBU_12", 42);
+link.SendGuns(new[] { ("16777472", 30, 65) });
+link.SendDead("16777472");
+got.Clear();
+for (int i = 0; i < 40 && got.Count < 4; i++)
+{
+    await Task.Delay(50);
+    string l; while ((l = Call("poll")) != "") got.Add(l);
+}
+Check("Arma gets weapons in flight", got.Any(g => g.Contains("[\"wl\",[[\"7\",3,[1,2,3],[0,0,-100],[0,0,-1],\"GBU_12\"]]]")), got.FirstOrDefault() ?? "");
+Check("Arma gets impact", got.Any(g => g.Contains("[\"wx\",\"7\",3,87,[1,2,3],0.5,[0,0,-100],false,\"GBU_12\",42]")));
+Check("Arma gets guns firing", got.Any(g => g.Contains("[\"guns\",[[\"16777472\",30,65]]]")));
+Check("Arma gets dead", got.Any(g => g.Contains("[\"dead\",\"16777472\"]")), string.Join("  ", got));
+
+// DCS Lua for combat builds (syntax checked separately)
+var lua = rSync.Core.Dcs.DcsLua.Combat(new[] { new rSync.Core.Dcs.DcsLua.Boom(1, 2, 0, 66) }, new[] { ("16777472", 0.6) },
+    new[] { new rSync.Core.Dcs.DcsLua.SmokeInfo(1, 2, 1) }, new[] { new rSync.Core.Dcs.DcsLua.SpotInfo("L2:5", 0, "rSync_42", 1, 2, 3, 1688) });
+Check("DCS combat call", lua.Contains("rSync.boom({{1,2,0,66}})") && lua.Contains("rSync.spots({{\"L2:5\",0,\"rSync_42\",1,2,3,1688}})"), lua);
+
+// ---- fast updates for moving vehicles
+ArmaUnit? fast = null;
+link.FastUnitReceived += u => fast = u;
+Call("send", "[\"af\",7,\"tank\",0,[10010,9000,950.5],90,\"rhs_t72bb_tv\",\"\",false,false,[10,0,0]]");
+for (int i = 0; i < 40 && fast == null; i++) await Task.Delay(25);
+Check("app gets fast vehicle update", fast?.Id == 7 && fast.Velocity?.X == 10 && fast.Pos.X == 10010, $"{fast}");
+
+// ---- weapon map, kills
+var wmap = rSync.Core.Mapping.WeaponMap.Load(Path.Combine(AppContext.BaseDirectory, "weapons.json"));
+Check("weapon map: GBU-12", wmap.ForDcs("GBU_12").FirstOrDefault() == "Bo_GBU12_LGB", string.Join(",", wmap.ForDcs("GBU_12")));
+Check("weapon map: APKWS before Hydra", wmap.ForDcs("HYDRA_70_APKWS").FirstOrDefault() == "M_PG_AT", string.Join(",", wmap.ForDcs("HYDRA_70_APKWS")));
+Check("weapon map: unknown", wmap.ForDcs("SOMETHING_NEW").Count == 0);
+string? killed = null;
+link.UnitKilled += id => killed = id;
+Call("send", "[\"kill\",\"16777472\"]");
+for (int i = 0; i < 40 && killed == null; i++) await Task.Delay(25);
+Check("app gets Arma kill of a DCS unit", killed == "16777472", killed ?? "");
+var killLua = rSync.Core.Dcs.DcsLua.Combat(Array.Empty<rSync.Core.Dcs.DcsLua.Boom>(), Array.Empty<(string, double)>(),
+    Array.Empty<rSync.Core.Dcs.DcsLua.SmokeInfo>(), null, new[] { "16777472" });
+Check("DCS kill call", killLua.Contains("rSync.kill({\"16777472\"})"), killLua);
+
+// ---- map markers, time/weather
+List<ArmaMarker>? mkGot = null; ArmaEnv? envGot = null;
+link.Markers += l => mkGot = l;
+link.Env += e => envGot = e;
+Call("send", "[\"mk\",[[\"_USER_DEFINED #2/1/1\",1,0,\"TGT\",[100,200],[1,1],0,[1,0,0,1],true],[\"_USER_DEFINED #2/2/0\",-1,1,\"\",[0,0,10,10,20,0],[1,1],0,[0,0,0,1],true]]]");
+Call("send", "[\"env\",[2035,6,24,21,30],0.6,0.3,0.01,900,0]");
+for (int i = 0; i < 40 && (mkGot == null || envGot == null); i++) await Task.Delay(25);
+Check("app gets Arma markers", mkGot?.Count == 2 && mkGot[0].Text == "TGT" && mkGot[0].Side == 1 && mkGot[1].Points.Length == 6, mkGot == null ? "" : string.Join(" ", mkGot.Select(m => m.Name)));
+Check("app gets Arma time/weather", envGot?.Date.SequenceEqual(new[] { 2035, 6, 24, 21, 30 }) == true && Math.Abs(envGot.Fog - 0.3) < 1e-9, $"{envGot}");
+link.SendDcsMarks(new[] { new DcsMarkForArma(12, new[] { 1, 2 }, 2, "SAM \"site\"", 1000.26, 2000, "Hawg 1") });
+got.Clear();
+for (int i = 0; i < 40 && got.Count < 1; i++) { await Task.Delay(50); string l; while ((l = Call("poll")) != "") got.Add(l); }
+Check("Arma gets DCS F10 marks", got.Any(g => g.Contains("[\"dmk\",[[12,[1,2],2,\"SAM \"\"site\"\"\",[1000.3,2000],\"Hawg 1\"]]]")), string.Join("  ", got));
+
+const string miz = "mission = { [\"date\"] = { [\"Day\"] = 1, [\"Year\"] = 2016, [\"Month\"] = 6, }, [\"weather\"] = { [\"clouds\"] = { [\"thickness\"] = 200, [\"density\"] = 0, [\"preset\"] = \"Preset1\", [\"base\"] = 300, [\"iprecptns\"] = 0, }, }, [\"start_time\"] = 28800, }";
+var patched = rSync.Core.Dcs.MissionPatch.Apply(miz, new ArmaEnv(new[] { 2035, 6, 24, 21, 30 }, 0.8, 0, 0, 0, 0.5));
+Check("mission gets Arma's time", patched.Contains("[\"start_time\"] = 77400") && patched.Contains("[\"Day\"] = 24, [\"Year\"] = 2035, [\"Month\"] = 6"), patched);
+Check("mission gets Arma's clouds", patched.Contains("RainyPreset1") && !patched.Contains("= \"Preset1\""), "");
+var fogNone = rSync.Core.Dcs.MissionPatch.Fog(0, 0, 0);
+var fogThick = rSync.Core.Dcs.MissionPatch.Fog(0.5, 0.01, 900);
+Check("fog mapping", fogNone.Visibility == 0 && fogThick.Visibility > 1000 && fogThick.Visibility < 1500 && fogThick.Thickness == 1100, $"{fogThick}");
+var marksLua = rSync.Core.Dcs.DcsLua.Marks(new[] { new rSync.Core.Dcs.DcsLua.MarkDraw("m1", "s", -1, 0, "TGT", new[] { (1.0, 2.0) }, 0, new[] { 1.0, 0, 0, 1 }, true) });
+Check("DCS marks call", marksLua.Contains("rSync.marks({{\"m1\",\"s\",-1,0,\"TGT\",{{1,2}},0,{1,0,0,1},true}})"), marksLua);
+
 await link.DisconnectAsync();
 await Task.Delay(200);
 got.Clear(); { string l; while ((l = Call("poll")) != "") got.Add(l); }

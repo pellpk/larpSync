@@ -6,14 +6,15 @@
         ["join"] / ["bye"]                         added by the extension when an app connects / leaves
         ["hello", "role", "name", "version"]
         ["type", "DCS type", "kind", [Arma classes], [keywords], [stand-ins]]     once per DCS type
-        ["u", "id", "DCS type", side, [x,y,zASL], [dir], [up], [velocity], "name", height above ground]
+        ["u", "id", "DCS type", side, [x,y,zASL], [dir], [up], [velocity], "name", height above ground, health 0..1]
         ["gone", "id"]
         ["clear"]
         ["acre_join", ...] / ["acre_freq", ...] / ["acre_rx", ...]     pilot radio, see fn_acre.sqf
+        ["wl", ...] / ["wx", ...] / ["guns", ...] / ["dead", ...]        weapons and damage, see fn_combat.sqf
     Arma -> apps:
         ["hello", "rSync 0.3.0", worldName, missionName, time, "ACRE version"]
         ["cls", "class", "display name", "kind", [parent classes]]       once per class (again when an app joins)
-        ["a", id, "man|car|apc|tank|heli|plane|boat|static", side, [x,y,zASL], dir, "class", "name", isPlayer]
+        ["a", id, "man|car|apc|tank|heli|plane|boat|static", side, [x,y,zASL], dir, "class", "name", isPlayer, dead]
         ["tick", time, units sent]
     side: 0 east (red), 1 west (blue), 2 independent, 3 civilian, -1 other.
 
@@ -36,7 +37,7 @@ if (_bind == "0.0.0.0" && {_key == ""}) then {
 
 private _now = {[time, serverTime] select isMultiplayer};
 private _acre = getText (configFile >> "CfgPatches" >> "acre_main" >> "versionStr");
-rSync_dcs = createHashMap;                                // "app:id" -> [key, class, side, pos, dir, up, vel, name, t, agl]
+rSync_dcs = createHashMap;                                // "app:id" -> [key, class, side, pos, dir, up, vel, name, t, agl, health, dead]
 rSync_state = [0, []];
 rSync_types = createHashMap;                              // DCS type -> [kind, classes, keywords, stand-ins]
 rSync_resolved = createHashMap;                           // "DCS type|side" -> Arma class
@@ -127,7 +128,9 @@ private _forget = {                                         // drop everything o
 };
 
 private _apps = 0;
-private _nextPub = 0; private _nextSend = 0; private _nextStatus = 0;
+private _nextPub = 0; private _nextSend = 0; private _nextStatus = 0; private _nextFast = 0; private _nextFastMan = 0;
+rSync_movers = [];                                        // [vehicle, id, kind, side, class] for the fast updates
+rSync_walkers = [];                                       // same for infantry on foot
 
 while {true} do {
     // ---- what the apps sent
@@ -141,9 +144,10 @@ while {true} do {
         if (_a isEqualTo []) then {continue};
         switch (_a select 0) do {
             case "u": {
-                _a params ["", "_id", "_type", "_side", "_pos", "_dir", "_up", "_vel", ["_name", ""], ["_agl", 1000]];
+                _a params ["", "_id", "_type", "_side", "_pos", "_dir", "_up", "_vel", ["_name", ""], ["_agl", 1000], ["_life", 1]];
                 private _k = format ["%1:%2", _app, _id];
-                rSync_dcs set [_k, [_k, [_type, _side] call _resolve, _side, _pos, _dir, _up, _vel, _name, call _now, _agl]];
+                if ((rSync_dcs getOrDefault [_k, []]) param [11, false]) then {continue};     // already a wreck
+                rSync_dcs set [_k, [_k, [_type, _side] call _resolve, _side, _pos, _dir, _up, _vel, _name, call _now, _agl, _life, false]];
             };
             case "type": {
                 _a params ["", "_type", ["_kind", "plane"], ["_exact", []], ["_keys", []], ["_stand", []]];
@@ -151,7 +155,16 @@ while {true} do {
                 private _p = _type + "|";
                 {if ((_x find _p) == 0) then {rSync_resolved deleteAt _x}} forEach (keys rSync_resolved);
             };
-            case "gone": {rSync_dcs deleteAt (format ["%1:%2", _app, _a select 1])};
+            case "gone": {
+                private _k = format ["%1:%2", _app, _a select 1];
+                if !((rSync_dcs getOrDefault [_k, []]) param [11, false]) then {rSync_dcs deleteAt _k};   // wrecks stay a while
+            };
+            case "wtype";
+            case "wl";
+            case "wx";
+            case "guns";
+            case "dead": {["msg", [_app, _a]] call rSync_fnc_combat};
+            case "dmk": {["msg", [_app, _a]] call rSync_fnc_world};
             case "clear": {[_app] call _forget};
             case "bye": {[_app] call _forget; ["bye", [_app]] call rSync_fnc_acre; diag_log format ["rSync: app %1 left", _app]};
             case "acre_join";
@@ -172,13 +185,14 @@ while {true} do {
         if (_t - (_y select 8) > 20) then {rSync_dcs deleteAt _x};
     } forEach +rSync_dcs;
 
-    // ---- share them with every player, 10 times a second
+    // ---- ACRE radios for the DCS pilots, 10 times a second (the units themselves are moved by fn_units)
     if (time > _nextPub) then {
         _nextPub = time + 0.1;
         rSync_state = [_t, values rSync_dcs];
         ["tick"] call rSync_fnc_acre;
-        if (isMultiplayer) then {publicVariable "rSync_state"};
     };
+    ["tick"] call rSync_fnc_combat;
+    ["tick"] call rSync_fnc_world;
 
     // ---- how many apps are connected
     if (time > _nextStatus) then {
@@ -192,6 +206,8 @@ while {true} do {
         _nextSend = time + 1;
         private _done = [];
         private _sent = 0;
+        private _movers = [];
+        private _walkers = [];
         {
             private _v = vehicle _x;
             if (!alive _x || {_v in _done} || {_x getVariable ["rSync_proxy", false]}) then {continue};
@@ -202,6 +218,7 @@ while {true} do {
                 _id = rSync_nextId;
                 _v setVariable ["rSync_id", _id];
             };
+            rSync_byId set [_id, _v];
             private _cls = typeOf _v;
             private _kind = [_cls] call _kindOf;
             if (_kind == "") then {_kind = "car"};
@@ -211,10 +228,73 @@ while {true} do {
                     [configOf _v, true] call BIS_fnc_returnParents]]];
             };
             private _side = [east, west, independent, civilian] find (side group _x);
-            "rSync" callExtension ["send", [["a", _id, _kind, _side, getPosASL _v, getDir _v, _cls, name _x, isPlayer _x]]];
+            _v setVariable ["rSync_side", _side];
+            // down (unconscious, ACE or vanilla revive): DCS shows him lying like a casualty until he's up again
+            private _down = _v == _x && {lifeState _x == "INCAPACITATED" || {_x getVariable ["ACE_isUnconscious", false]}};
+            "rSync" callExtension ["send", [["a", _id, _kind, _side, getPosASL _v, getDir _v, _cls, name _x, isPlayer _x, _down, velocity _v]]];
+            if !(_kind in ["man", "plane", "heli", "boat", "static"]) then {_movers pushBack [_v, _id, _kind, _side, _cls]};
+            if (_kind == "man") then {_walkers pushBack [_v, _id, _kind, _side, _cls]};
             _sent = _sent + 1;
         } forEach allUnits;
+        // empty vehicles (e.g. dropped by Zeus as targets): on the side their config says
+        {
+            if (!alive _x || {_x in _done} || {crew _x isNotEqualTo []} || {!(_x isKindOf "LandVehicle")}
+                || {_x getVariable ["rSync_proxy", false]}) then {continue};
+            private _id = _x getVariable ["rSync_id", -1];
+            if (_id < 0) then {
+                rSync_nextId = rSync_nextId + 1;
+                _id = rSync_nextId;
+                _x setVariable ["rSync_id", _id];
+            };
+            rSync_byId set [_id, _x];
+            private _cls = typeOf _x;
+            private _kind = [_cls] call _kindOf;
+            if (_kind in ["", "man"]) then {_kind = "car"};
+            if !(_cls in rSync_clsSent) then {
+                rSync_clsSent set [_cls, true];
+                "rSync" callExtension ["send", [["cls", _cls, getText (configOf _x >> "displayName"), _kind,
+                    [configOf _x, true] call BIS_fnc_returnParents]]];
+            };
+            private _side = (getNumber (configOf _x >> "side")) max 0 min 3;
+            _x setVariable ["rSync_side", _side];
+            "rSync" callExtension ["send", [["a", _id, _kind, _side, getPosASL _x, getDir _x, _cls, "", false, false, velocity _x]]];
+            _sent = _sent + 1;
+        } forEach vehicles;
+        rSync_movers = _movers;
+        rSync_walkers = _walkers;
+        // destroyed vehicles (5 minutes) and dead soldiers (3 minutes) that were sent while alive, so DCS shows them
+        {
+            private _id = _x getVariable ["rSync_id", -1];
+            if (_id < 0) then {continue};
+            if ((_x getVariable ["rSync_diedAt", -1]) < 0) then {_x setVariable ["rSync_diedAt", time]};
+            if (time - (_x getVariable ["rSync_diedAt", time]) > ([300, 180] select (_x isKindOf "CAManBase"))) then {continue};
+            private _cls = typeOf _x;
+            private _kind = [_cls] call _kindOf;
+            if (_kind == "") then {_kind = "car"};
+            "rSync" callExtension ["send", [["a", _id, _kind, _x getVariable ["rSync_side", 3], getPosASL _x, getDir _x, _cls, "", false, true]]];
+            _sent = _sent + 1;
+        } forEach allDead;
         "rSync" callExtension ["send", [["tick", _t, _sent]]];
+    };
+
+    // ---- moving ground vehicles 10 times a second in between, so DCS doesn't see them jump once a second
+    if (_apps > 0 && {time > _nextFast}) then {
+        _nextFast = time + 0.1;
+        {
+            _x params ["_v", "_id", "_kind", "_side", "_cls"];
+            if (!alive _v || {abs speed _v < 2}) then {continue};
+            "rSync" callExtension ["send", [["af", _id, _kind, _side, getPosASL _v, getDir _v, _cls, "", false, false, velocity _v]]];
+        } forEach rSync_movers;
+    };
+
+    // ---- moving infantry twice a second
+    if (_apps > 0 && {time > _nextFastMan}) then {
+        _nextFastMan = time + 0.5;
+        {
+            _x params ["_v", "_id", "_kind", "_side", "_cls"];
+            if (!alive _v || {vehicle _v != _v} || {abs speed _v < 1}) then {continue};
+            "rSync" callExtension ["send", [["af", _id, _kind, _side, getPosASL _v, getDir _v, _cls, "", false, false, velocity _v]]];
+        } forEach rSync_walkers;
     };
 
     sleep 0.05;

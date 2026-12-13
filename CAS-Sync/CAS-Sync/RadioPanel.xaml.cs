@@ -22,7 +22,7 @@ namespace rSync
         private readonly StackPanel[] ups, downs;
         private AcreStatus? last;
         private bool updating;                    // true while we set the controls ourselves
-        private int editing;                      // radio whose frequency is being typed in, 0 = none
+        private int editing;                      // radio whose frequency is being typed in
 
         public RadioPanel(AcreConnector acre)
         {
