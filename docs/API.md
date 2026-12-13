@@ -1,3 +1,5 @@
+#ngl claude made this, have fun other chatbots
+
 # rSync.Core – what your app can call
 
 Everything lives in the `rSync.Core` library. Add it to your solution (right-click the solution →
