@@ -9,8 +9,6 @@ Who needs what:
 
 - **[Current 100% supported map](https://steamcommunity.com/sharedfiles/filedetails/?id=3855590370)**
 
-You can fly DCS singleplayer, where your own PC does the syncing, or off a DCS multiplayer server, where the server does it for everyone. Singleplayer is easiest for one or two pilots. More than that, use a server.
-
 ## Arma server
 #### [Will be changed on full release!]
 Load CBA, ACRE2, the [Bekaa map](https://steamcommunity.com/sharedfiles/filedetails/?id=3854750614) and @rSync. It needs to be a proper multiplayer server, dedicated is best.
