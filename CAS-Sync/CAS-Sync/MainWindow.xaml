@@ -6,7 +6,7 @@
         xmlns:local="clr-namespace:rSync"
         xmlns:mah="http://metro.mahapps.com/winfx/xaml/controls" x:Class="rSync.MainWindow"
         mc:Ignorable="d"
-        Title="rSync" Height="430" Width="340" ScrollViewer.VerticalScrollBarVisibility="Disabled" WindowStyle="ToolWindow" ResizeMode="CanMinimize">
+        Title="rSync" Height="430" Width="340" ScrollViewer.VerticalScrollBarVisibility="Disabled" ResizeMode="CanMinimize" WindowStyle="ThreeDBorderWindow">
     <Window.Resources>
         <Style TargetType="TabItem">
             <Setter Property="Template">
@@ -45,13 +45,13 @@
         <TabControl BorderThickness="0" Background="Transparent">
             <TabItem x:Name="tabConnect" Header="Connect">
                 <Grid>
-                    <Label x:Name="lblConnectedAs" Content="Connected As: [callsign] ([aircrafttype])" HorizontalAlignment="Center" Margin="0,10,0,0" VerticalAlignment="Top"/>
+                    <Label x:Name="lblConnectedAs" Content="Connected as: [callsign] ([aircrafttype])" HorizontalAlignment="Center" Margin="0,10,0,0" VerticalAlignment="Top"/>
                     <Label x:Name="lblArmaIP" Content="Arma 3 IP:" HorizontalAlignment="Center" Margin="0,39,0,0" VerticalAlignment="Top"/>
                     <TextBox x:Name="txtArmaIP" HorizontalAlignment="Center" Margin="0,68,0,0" VerticalAlignment="Top" Width="214" Height="18"/>
                     <Label x:Name="lblArmaPassword" Content="Password:" HorizontalAlignment="Center" Margin="0,97,0,0" VerticalAlignment="Top"/>
                     <TextBox x:Name="txtArmaPassword" HorizontalAlignment="Center" Margin="0,126,0,0" VerticalAlignment="Top" Width="214" Height="18"/>
                     <Button x:Name="btnConnect" Content="Connect" HorizontalAlignment="Center" Margin="0,160,0,0" VerticalAlignment="Top" Width="104" Height="25" Click="btnConnect_Click"/>
-                    <CheckBox x:Name="chkAutoConnect" Content="Auto-Connect?" HorizontalAlignment="Center" Margin="0,192,0,0" VerticalAlignment="Top"/>
+                    <CheckBox x:Name="chkAutoConnect" Content="Auto-Connect?" Checked="chkAutoConnect_Changed" Unchecked="chkAutoConnect_Changed" HorizontalAlignment="Center" Margin="0,192,0,0" VerticalAlignment="Top"/>
                     <Label x:Name="lblSync" Content="Sync" HorizontalAlignment="Center" Margin="0,221,0,0" VerticalAlignment="Top"/>
                     <Label x:Name="lblU2A3" Content="DCS Units in Arma: " HorizontalAlignment="Left" Margin="10,247,0,0" VerticalAlignment="Top"/>
                     <Label x:Name="lblU2DCS" Content="Arma Units in DCS: " HorizontalAlignment="Right" Margin="0,247,10,0" VerticalAlignment="Top"/>
@@ -60,7 +60,85 @@
                 </Grid>
             </TabItem>
             <TabItem x:Name="tabSettings" Header="Settings">
-                <Grid/>
+                <StackPanel Margin="12,5,12,0">
+                    <Label Content="DCS name:"/>
+                    <TextBox x:Name="txtPilotName" Height="20" LostFocus="txtPilotName_LostFocus" ToolTip="Leave blank to use your default DCS name"/>
+                    <CheckBox x:Name="chkSyncHere" Content="Sync DCS units from this PC" Margin="0,10,0,6"
+                              Checked="chkSyncHere_Changed" Unchecked="chkSyncHere_Changed"/>
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="27"/>
+                            <RowDefinition Height="27"/>
+                            <RowDefinition Height="27"/>
+                            <RowDefinition Height="27"/>
+                            <RowDefinition Height="27"/>
+                            <RowDefinition Height="27"/>
+                        </Grid.RowDefinitions>
+                        <Label Grid.Row="0" Content="Radio 1" VerticalAlignment="Center"/>
+                        <TextBlock x:Name="txtBind1" Grid.Row="0" Grid.Column="1" VerticalAlignment="Center" Margin="3,0" Text="Not bound" TextTrimming="CharacterEllipsis"/>
+                        <Button x:Name="btnSet1" Grid.Row="0" Grid.Column="2" Tag="1" Content="Set" Width="40" Height="22" Click="btnSet_Click"/>
+                        <Button x:Name="btnClear1" Grid.Row="0" Grid.Column="3" Tag="1" Content="Clear" Width="40" Height="22" Margin="3,0" Click="btnClear_Click"/>
+                        <ComboBox x:Name="cmbEar1" Grid.Row="0" Grid.Column="4" Width="58" Height="22" SelectionChanged="cmbEar_SelectionChanged">
+                            <ComboBoxItem Content="Left"/>
+                            <ComboBoxItem Content="Both"/>
+                            <ComboBoxItem Content="Right"/>
+                        </ComboBox>
+                        <Label Grid.Row="1" Content="Radio 2" VerticalAlignment="Center"/>
+                        <TextBlock x:Name="txtBind2" Grid.Row="1" Grid.Column="1" VerticalAlignment="Center" Margin="3,0" Text="Not bound" TextTrimming="CharacterEllipsis"/>
+                        <Button x:Name="btnSet2" Grid.Row="1" Grid.Column="2" Tag="2" Content="Set" Width="40" Height="22" Click="btnSet_Click"/>
+                        <Button x:Name="btnClear2" Grid.Row="1" Grid.Column="3" Tag="2" Content="Clear" Width="40" Height="22" Margin="3,0" Click="btnClear_Click"/>
+                        <ComboBox x:Name="cmbEar2" Grid.Row="1" Grid.Column="4" Width="58" Height="22" SelectionChanged="cmbEar_SelectionChanged">
+                            <ComboBoxItem Content="Left"/>
+                            <ComboBoxItem Content="Both"/>
+                            <ComboBoxItem Content="Right"/>
+                        </ComboBox>
+                        <Label Grid.Row="2" Content="Radio 3" VerticalAlignment="Center"/>
+                        <TextBlock x:Name="txtBind3" Grid.Row="2" Grid.Column="1" VerticalAlignment="Center" Margin="3,0" Text="Not bound" TextTrimming="CharacterEllipsis"/>
+                        <Button x:Name="btnSet3" Grid.Row="2" Grid.Column="2" Tag="3" Content="Set" Width="40" Height="22" Click="btnSet_Click"/>
+                        <Button x:Name="btnClear3" Grid.Row="2" Grid.Column="3" Tag="3" Content="Clear" Width="40" Height="22" Margin="3,0" Click="btnClear_Click"/>
+                        <ComboBox x:Name="cmbEar3" Grid.Row="2" Grid.Column="4" Width="58" Height="22" SelectionChanged="cmbEar_SelectionChanged">
+                            <ComboBoxItem Content="Left"/>
+                            <ComboBoxItem Content="Both"/>
+                            <ComboBoxItem Content="Right"/>
+                        </ComboBox>
+                        <Label Grid.Row="3" Content="Radio 4" VerticalAlignment="Center"/>
+                        <TextBlock x:Name="txtBind4" Grid.Row="3" Grid.Column="1" VerticalAlignment="Center" Margin="3,0" Text="Not bound" TextTrimming="CharacterEllipsis"/>
+                        <Button x:Name="btnSet4" Grid.Row="3" Grid.Column="2" Tag="4" Content="Set" Width="40" Height="22" Click="btnSet_Click"/>
+                        <Button x:Name="btnClear4" Grid.Row="3" Grid.Column="3" Tag="4" Content="Clear" Width="40" Height="22" Margin="3,0" Click="btnClear_Click"/>
+                        <ComboBox x:Name="cmbEar4" Grid.Row="3" Grid.Column="4" Width="58" Height="22" SelectionChanged="cmbEar_SelectionChanged">
+                            <ComboBoxItem Content="Left"/>
+                            <ComboBoxItem Content="Both"/>
+                            <ComboBoxItem Content="Right"/>
+                        </ComboBox>
+                        <Label Grid.Row="4" Content="Radio 5" VerticalAlignment="Center"/>
+                        <TextBlock x:Name="txtBind5" Grid.Row="4" Grid.Column="1" VerticalAlignment="Center" Margin="3,0" Text="Not bound" TextTrimming="CharacterEllipsis"/>
+                        <Button x:Name="btnSet5" Grid.Row="4" Grid.Column="2" Tag="5" Content="Set" Width="40" Height="22" Click="btnSet_Click"/>
+                        <Button x:Name="btnClear5" Grid.Row="4" Grid.Column="3" Tag="5" Content="Clear" Width="40" Height="22" Margin="3,0" Click="btnClear_Click"/>
+                        <ComboBox x:Name="cmbEar5" Grid.Row="4" Grid.Column="4" Width="58" Height="22" SelectionChanged="cmbEar_SelectionChanged">
+                            <ComboBoxItem Content="Left"/>
+                            <ComboBoxItem Content="Both"/>
+                            <ComboBoxItem Content="Right"/>
+                        </ComboBox>
+                        <Label Grid.Row="5" Content="Radio 6" VerticalAlignment="Center"/>
+                        <TextBlock x:Name="txtBind6" Grid.Row="5" Grid.Column="1" VerticalAlignment="Center" Margin="3,0" Text="Not bound" TextTrimming="CharacterEllipsis"/>
+                        <Button x:Name="btnSet6" Grid.Row="5" Grid.Column="2" Tag="6" Content="Set" Width="40" Height="22" Click="btnSet_Click"/>
+                        <Button x:Name="btnClear6" Grid.Row="5" Grid.Column="3" Tag="6" Content="Clear" Width="40" Height="22" Margin="3,0" Click="btnClear_Click"/>
+                        <ComboBox x:Name="cmbEar6" Grid.Row="5" Grid.Column="4" Width="58" Height="22" SelectionChanged="cmbEar_SelectionChanged">
+                            <ComboBoxItem Content="Left"/>
+                            <ComboBoxItem Content="Both"/>
+                            <ComboBoxItem Content="Right"/>
+                        </ComboBox>
+                    </Grid>
+                    <Button x:Name="btnRescan" Content="Find devices again" Width="120" Height="22" Margin="0,6,0,0"
+                            HorizontalAlignment="Left" Click="btnRescan_Click"/>
+                </StackPanel>
             </TabItem>
         </TabControl>
     </DockPanel>

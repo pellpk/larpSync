@@ -103,6 +103,26 @@ got.Clear(); { string l; while ((l = Call("poll")) != "") got.Add(l); }
 Check("Arma sees the app leave", got.Any(g => g.EndsWith("|[\"bye\"]")), string.Join("  ", got));
 Call("stop");
 
+// ---- cockpit radios (SRS export format), parse + over UDP like DCS sends it
+const string srsJson = """{"name":"Viper 1-1","unit":"F-16C_50","unitId":16777472,"seat":0,"selected":1,"ptt":true,"capabilities":{"dcsPtt":true,"dcsIFF":true},"radios":[{"name":"INTERCOM","freq":100,"modulation":2,"volume":1},{"name":"AN/ARC-164","freq":251000000,"modulation":0,"volume":0.8},{"name":"AN/ARC-222","freq":127500000,"modulation":0,"volume":0.5},{"name":"","freq":0,"modulation":3,"volume":1},{"name":"HF","freq":3000000,"modulation":0,"volume":1}]} """;
+var ci = rSync.Core.Dcs.CockpitRadios.Parse(srsJson);
+Check("cockpit: parses SRS export", ci != null && ci.Aircraft == "F-16C_50" && ci.Radios.Count == 5 && ci.Selected == 1 && ci.Ptt && ci.CockpitPtt, $"{ci?.Aircraft} {ci?.Radios.Count} radios");
+Check("cockpit: UHF 251 usable", ci!.Radios[1].UsableInAcre && Math.Abs(ci.Radios[1].FrequencyMHz - 251) < 1e-9 && Math.Abs(ci.Radios[1].Volume - 0.8) < 1e-9);
+Check("cockpit: off radio and HF not usable", !ci.Radios[3].UsableInAcre && ci.Radios[3].Off && !ci.Radios[4].UsableInAcre);
+var spec = rSync.Core.Dcs.CockpitRadios.Parse("""{"name":"Unknown","unit":"Observer","radios":[]}""");
+Check("cockpit: spectator is not an aircraft", spec != null && spec.Aircraft == "" && !spec.IsCurrent);
+using (var cr = new rSync.Core.Dcs.CockpitRadios())
+{
+    rSync.Core.Dcs.CockpitInfo? got2 = null;
+    cr.Updated += c => got2 = c;
+    bool started = cr.Start();
+    using var send = new System.Net.Sockets.UdpClient();
+    var bytes = Encoding.UTF8.GetBytes(srsJson + "\n");
+    send.Send(bytes, bytes.Length, "127.0.0.1", rSync.Core.Dcs.CockpitRadios.Port);
+    for (int i = 0; i < 40 && got2 == null; i++) await Task.Delay(25);
+    Check("cockpit: received over UDP 9184", started && got2?.IsCurrent == true, $"{got2?.Aircraft}");
+}
+
 Console.WriteLine(fails == 0 ? "\nALL PASSED" : $"\n{fails} FAILED");
 return fails == 0 ? 0 : 1;
 

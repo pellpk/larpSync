@@ -12,5 +12,6 @@
 */
 if (missionNamespace getVariable ["rSync_enabled", true] isEqualTo false) exitWith {};
 
+["init"] call rSync_fnc_acre;
 if (isServer) then {[] spawn rSync_fnc_server};
 if (hasInterface) then {[] spawn rSync_fnc_client};

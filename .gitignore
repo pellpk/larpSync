@@ -482,3 +482,7 @@ $RECYCLE.BIN/
 
 # Vim temporary swap files
 *.swp
+
+installer/publish/
+installer/payload/
+installer/Output/

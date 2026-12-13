@@ -14,5 +14,6 @@ def pack(src, out, prefix):
 if __name__=='__main__':
     os.makedirs('arma/@rSync/addons',exist_ok=True)
     print(pack('arma/src/rsync','arma/@rSync/addons/rsync.pbo','rsync'))
-    import shutil; shutil.copy('extension/rSync_x64.dll','arma/@rSync/rSync_x64.dll')
+    import shutil
+    if os.path.exists('extension/rSync_x64.dll'): shutil.copy('extension/rSync_x64.dll','arma/@rSync/rSync_x64.dll')
     open('arma/@rSync/mod.cpp','w').write('name = "rSync";\nauthor = "rakostar";\noverview = "Links Arma 3 with DCS World through the rSync app.";\n')

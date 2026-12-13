@@ -18,6 +18,7 @@ class CfgFunctions {
             class init { postInit = 1; };
             class server {};
             class client {};
+            class acre {};
         };
     };
 };

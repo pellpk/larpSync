@@ -9,8 +9,9 @@
         ["u", "id", "DCS type", side, [x,y,zASL], [dir], [up], [velocity], "name", height above ground]
         ["gone", "id"]
         ["clear"]
+        ["acre_join", ...] / ["acre_freq", ...] / ["acre_rx", ...]     pilot radio, see fn_acre.sqf
     Arma -> apps:
-        ["hello", "rSync 0.2.0", worldName, missionName, time, "ACRE version"]
+        ["hello", "rSync 0.3.0", worldName, missionName, time, "ACRE version"]
         ["cls", "class", "display name", "kind", [parent classes]]       once per class (again when an app joins)
         ["a", id, "man|car|apc|tank|heli|plane|boat|static", side, [x,y,zASL], dir, "class", "name", isPlayer]
         ["tick", time, units sent]
@@ -40,6 +41,7 @@ rSync_state = [0, []];
 rSync_types = createHashMap;                              // DCS type -> [kind, classes, keywords, stand-ins]
 rSync_resolved = createHashMap;                           // "DCS type|side" -> Arma class
 rSync_clsSent = createHashMap;
+rSync_acre = createHashMap;                               // app -> pilot proxy, see fn_acre.sqf
 rSync_nextId = missionNamespace getVariable ["rSync_nextId", 0];
 rSync_fallback = createHashMapFromArray [             // vanilla, always loaded; by side 0..3
     ["plane",  ["O_Plane_CAS_02_dynamicLoadout_F", "B_Plane_CAS_01_dynamicLoadout_F", "I_Plane_Fighter_03_dynamicLoadout_F", "C_Plane_Civil_01_F"]],
@@ -151,10 +153,13 @@ while {true} do {
             };
             case "gone": {rSync_dcs deleteAt (format ["%1:%2", _app, _a select 1])};
             case "clear": {[_app] call _forget};
-            case "bye": {[_app] call _forget; diag_log format ["rSync: app %1 left", _app]};
+            case "bye": {[_app] call _forget; ["bye", [_app]] call rSync_fnc_acre; diag_log format ["rSync: app %1 left", _app]};
+            case "acre_join";
+            case "acre_freq";
+            case "acre_rx": {["msg", [_app, _a]] call rSync_fnc_acre};
             case "join": {
                 rSync_clsSent = createHashMap;            // the new app needs every class described again
-                "rSync" callExtension ["send", [["hello", "rSync 0.2.0", worldName, missionName, call _now, _acre]]];
+                "rSync" callExtension ["send", [["hello", "rSync 0.3.0", worldName, missionName, call _now, _acre]]];
                 diag_log format ["rSync: app %1 connected", _app];
             };
             case "hello": {diag_log format ["rSync: app %1 is %2", _app, _a]};
@@ -171,12 +176,14 @@ while {true} do {
     if (time > _nextPub) then {
         _nextPub = time + 0.1;
         rSync_state = [_t, values rSync_dcs];
+        ["tick"] call rSync_fnc_acre;
         if (isMultiplayer) then {publicVariable "rSync_state"};
     };
 
     // ---- how many apps are connected
     if (time > _nextStatus) then {
         _nextStatus = time + 1;
+        ["status"] call rSync_fnc_acre;
         _apps = (parseSimpleArray (("rSync" callExtension ["status", []]) select 0)) param [1, 0];
     };
 
@@ -187,7 +194,7 @@ while {true} do {
         private _sent = 0;
         {
             private _v = vehicle _x;
-            if (!alive _x || {_v in _done}) then {continue};
+            if (!alive _x || {_v in _done} || {_x getVariable ["rSync_proxy", false]}) then {continue};
             _done pushBack _v;
             private _id = _v getVariable ["rSync_id", -1];
             if (_id < 0) then {

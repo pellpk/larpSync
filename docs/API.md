@@ -70,21 +70,71 @@ Sync dot: green when both `Dcs` and `Arma` are `Connected`.
 
 ---
 
-## AcreConnector – the pilot's radio (milestone 2, not built yet)
+## AcreConnector – the pilot's radio (ACRE2 through TeamSpeak)
 
-Same shape so you can wire the UI now; it currently just reports `Off`.
+Lets a DCS pilot talk and listen on ACRE2 radios. The Arma server gives the pilot a hidden stand-in soldier
+carrying two real PRC-117F radios, and moves it to wherever the pilot's DCS aircraft is. The app plays the
+part Arma normally plays for the ACRE TeamSpeak plugin on the pilot's PC.
 
-| Member | What it is |
+Needs: TeamSpeak 3 with the ACRE2 plugin, in the **same TeamSpeak channel** as the Arma players, and
+**Arma not running on the same PC** (only one program can talk to the ACRE plugin). The Arma server needs
+ACRE2, CBA and @rSync, and the DCS units must be reaching Arma (a `SyncConnector` running somewhere: the
+pilot's PC in DCS singleplayer, the DCS server in DCS multiplayer). ACRE only works in Arma *multiplayer*
+(a hosted or dedicated server), not Arma singleplayer.
+
+| Member | What it does |
 |---|---|
-| `AcreConnector(AcreSettings)` | `AcreSettings` has `ArmaHost`, `ArmaPort`, `ArmaKey`. |
-| `Task StartAsync()`, `Task StopAsync()` | Start/stop. |
-| `void SetFrequency(double mhz)` | The radio frequency. |
-| `AcreStatus Status`, `event Action<AcreStatus> StatusChanged`, `event Action<string> Log` | As above. |
+| `AcreConnector(AcreSettings)` | Make one. Nothing happens until `StartAsync`. |
+| `Task StartAsync()` | Starts connecting and returns straight away. Keeps reconnecting by itself. |
+| `Task StopAsync()` | Stops transmitting, disconnects; the Arma server removes the stand-in. |
+| `void SetFrequency(int radio, double mhz)` | Tune radio 1 or 2 (30–512 MHz). Works any time, even before connecting. |
+| `void SetVolume(int radio, double volume)` | 0..1. |
+| `void SetEar(int radio, int ear)` | -1 left ear, 0 both, 1 right ear. |
+| `bool StartTransmit(int radio)` | Push-to-talk **down** on radio 1 or 2. Returns false if that radio isn't ready yet. |
+| `void StopTransmit()` | Push-to-talk **up**. |
+| `AcreStatus Status` | The latest status. |
+| `event Action<AcreStatus> StatusChanged` | Fires on any change (background thread: use `Dispatcher.Invoke`). |
+| `event Action<string> Log` | Timestamped log lines, starting with "Radio:". |
+| `bool Running` | True between `StartAsync` and `StopAsync`. |
 
-`AcreStatus`: `Arma`, `TeamSpeak`, `Dcs` (each a `LinkState`), `Detail`, `PilotName`, `Aircraft`,
-`FrequencyMHz`, `Transmitting`, `Receiving`.
+### AcreSettings
 
----
+| Property | Default | Meaning |
+|---|---|---|
+| `ArmaHost`, `ArmaPort`, `ArmaKey` | 127.0.0.1, 50150, "" | Same Arma server and key as the sync. |
+| `PilotName` | "" | Your DCS player name; the server finds your aircraft by it. Empty = read it automatically: from the rSync DCS hook (singleplayer and multiplayer), else from DCS-gRPC (singleplayer). A textbox for it is only a fallback. |
+| `DcsSavedGames` | null | DCS's Saved Games folder, where the hook writes `rSync\status.json`. Null = finds `Saved Games\DCS` (or `DCS.openbeta`). |
+| `DcsHost`, `DcsPort` | 127.0.0.1, 50051 | DCS-gRPC, the second place it looks for the pilot name. |
+| `Radio1MHz`, `Radio2MHz` | 60.0, 61.0 | Starting frequencies. |
+
+### AcreStatus (what `StatusChanged` gives you)
+
+| Property | Meaning |
+|---|---|
+| `Arma`, `TeamSpeak` | `LinkState` of each connection: your Arma and TS dots. |
+| `Dcs` | `Connected` when the Arma server found your aircraft, `Error` when it can't (name doesn't match, or no sync running). |
+| `Detail` | One line saying what's wrong, or what it's waiting for. Good for a tooltip or status text. |
+| `PilotName` | The name in use: put it in `lblConnectedAs`. |
+| `Aircraft` | What Arma shows your aircraft as (e.g. "A-10C"), "" if not found. |
+| `Radio1`, `Radio2` | `AcreRadio`: `Number`, `Ready`, `FrequencyMHz`, `Volume`, `Ear`, `Receiving` (someone talking on it now), `Signal` (0..1). |
+| `Transmitting` | 0 = not transmitting, else the radio number. |
+| `Speakers` | Names of people you can hear right now. |
+
+TeamSpeak channel: once connected, the app asks the ACRE plugin to move the pilot into the Arma server's
+channel, exactly like Arma's ACRE does (and back again on disconnect). The pilot still joins the TeamSpeak
+server himself.
+
+The DCS hook (`dcs/Scripts/Hooks/rSync-hook.lua`) goes in `Saved Games\DCS\Scripts\Hooks\` on every pilot's
+PC (your installer's job). Every 2 seconds in a mission it writes `Saved Games\DCS\rSync\status.json` with
+`name`, `multiplayer`, `server`, `slot`, `side`, `mission` and `time`.
+
+Push-to-talk tip: WPF key events only fire while your window has focus, and the pilot is in DCS. Start with
+on-screen buttons (`PreviewMouseDown` → `StartTransmit`, `PreviewMouseUp` → `StopTransmit`); a global hotkey or
+joystick button is a later job.
+
+Signal: when Arma players transmit, ACRE's full terrain model decides who hears the pilot. For what the pilot
+hears, ACRE decides which radios match (so mods like the MPU-5 and its ROIP bridge behave as in Arma), but the
+strength is a distance and radio-horizon estimate, since ACRE's terrain model only runs on players' PCs.
 
 ## Smaller pieces you probably won't need directly
 

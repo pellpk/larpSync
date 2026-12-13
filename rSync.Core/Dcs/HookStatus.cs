@@ -1,0 +1,42 @@
+using System.Text.Json;
+
+namespace rSync.Core.Dcs;
+
+/// <summary>
+/// What the rSync DCS hook (Scripts\Hooks\rSync-hook.lua) last wrote to Saved Games\DCS\rSync\status.json.
+/// </summary>
+/// <param name="Name">Your DCS player name ("" when not in a mission).</param>
+/// <param name="UnitId">The DCS unit you're in (same id the sync sends to Arma), "" if none.</param>
+/// <param name="Seat">0 front seat, 1 back seat...</param>
+/// <param name="ArmaAddress">"host:port" from the DCS server's rSync-AutoConnect hook, "" if none.</param>
+public sealed record HookStatus(string Name, bool Multiplayer, bool Server, string UnitId, int Seat, int Side,
+    string Mission, string ArmaAddress, string ArmaKey, DateTime Written)
+{
+    /// <summary>Written in the last 15 seconds (DCS is running a mission with the hook).</summary>
+    public bool IsCurrent => DateTime.UtcNow - Written < TimeSpan.FromSeconds(15);
+
+    /// <summary>Reads the newest status.json (Saved Games\DCS or DCS.openbeta, or <paramref name="savedGames"/>). Null if none.</summary>
+    public static HookStatus? Read(string? savedGames = null)
+    {
+        try
+        {
+            var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            var dirs = savedGames != null ? new[] { savedGames } : new[]
+            {
+                Path.Combine(home, "Saved Games", "DCS"),
+                Path.Combine(home, "Saved Games", "DCS.openbeta"),
+            };
+            var file = dirs.Select(d => new FileInfo(Path.Combine(d, "rSync", "status.json")))
+                .Where(f => f.Exists).OrderByDescending(f => f.LastWriteTimeUtc).FirstOrDefault();
+            if (file == null) return null;
+            using var doc = JsonDocument.Parse(File.ReadAllText(file.FullName));
+            var r = doc.RootElement;
+            string S(string n) => r.TryGetProperty(n, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() ?? "" : "";
+            int I(string n) => r.TryGetProperty(n, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetInt32() : 0;
+            bool B(string n) => r.TryGetProperty(n, out var v) && v.ValueKind == JsonValueKind.True;
+            return new HookStatus(S("name").Trim(), B("multiplayer"), B("server"), S("unitId"), I("seat"), I("side"),
+                S("mission"), S("armaAddress"), S("armaKey"), file.LastWriteTimeUtc);
+        }
+        catch { return null; }
+    }
+}
