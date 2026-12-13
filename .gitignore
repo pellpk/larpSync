@@ -486,3 +486,9 @@ $RECYCLE.BIN/
 installer/publish/
 installer/payload/
 installer/Output/
+/arma/@rSync.7z
+/INSTALL.txt
+
+# release archives (attach them to GitHub releases instead)
+*.zip
+*.7z

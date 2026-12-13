@@ -2,7 +2,7 @@
 ; or run ISCC.exe rSync.iss. Output goes to installer\Output\.
 ; Before building, publish the app into installer\publish (see the [Files] section).
 
-#define AppVersion "0.3.0"
+#define AppVersion "0.4.0"
 ; versions of the bundled DCS-gRPC and ACRE plugin (build-installer.ps1 keeps them up to date)
 #define AcreVersion GetVersionNumbersString("payload\acre\acre2_win64.dll")
 #define GrpcFile FileOpen("payload\dcs-grpc\release.txt")
@@ -29,7 +29,7 @@ WizardStyle=modern
 [Tasks]
 Name: dcs; Description: "DCS: rSync hook and cockpit radio export"
 Name: grpc; Description: "DCS: DCS-gRPC {#GrpcVersion} (needed to fly DCS singleplayer with rSync)"
-Name: acre; Description: "TeamSpeak: ACRE2 plugin {#AcreVersion} (skipped if you already have it or newer)"
+Name: acre; Description: "TeamSpeak: ACRE2 plugin {#AcreVersion}"
 Name: desktopicon; Description: "Desktop shortcut"
 
 [Files]
