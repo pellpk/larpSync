@@ -32,6 +32,7 @@ this mod pretty much merges the two games xD
 
 ## Install
 Download @ [Releases](../../releases), Check out [INSTALL.md](INSTALL.md) for DCS, Arma server and Arma player setup.
+Needs [This Mod on all clients and the server.](https://steamcommunity.com/sharedfiles/filedetails/?id=3855590370)
 
 ## Building
 - App: open `CAS-Sync/rSync.slnx` in Visual Studio (.NET 8)
