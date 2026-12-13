@@ -8,13 +8,20 @@ Atm built for my [custom map](https://steamcommunity.com/sharedfiles/filedetails
 
 hypothetically it could work with other maps, assuming DCS has a DLC map with that area in it
 
-## What it does
+## What is this mod?
+this mod pretty much merges the two games xD
+
 - DCS aircraft and vehicles appear in Arma, with model matching
 - Arma units appear in DCS
 - DCS radios sync to ACRE2 radios in Arma
 - Works alongside SRS
 - Keyboard and HOTAS push-to-talk
 - DCS servers can send players straight to the Arma server
+- DCS weaponry hit in Arma
+- Map markers work both ways
+- Time and Weather sync
+- IR lasers, sparkle, and smoke sync
+- Units show on maps (like cTab)
 
 ## Install
 Download @ [Releases](../../releases), Check out [INSTALL.txt](INSTALL.txt) for DCS, Arma server and Arma player setup.
@@ -24,14 +31,41 @@ Download @ [Releases](../../releases), Check out [INSTALL.txt](INSTALL.txt) for 
 - Arma mod: `python tools/mkpbo.py`
 - Installer: `installer/build-installer.ps1` (needs Inno Setup 7)
 
-## Credits
-- [DCS-SimpleRadio Standalone](https://github.com/ciribob/DCS-SimpleRadioStandalone) (GPL-3.0): cockpit radio export, input handling, radio panel layout
-- [DCS-gRPC](https://github.com/DCS-gRPC/rust-server) (AGPL-3.0)
-- [ACRE2](https://github.com/IDI-Systems/acre2) (GPL-3.0)
+## Requirements (A3)
+- For now, [Bekaa Valley, Lebanon](https://steamcommunity.com/sharedfiles/filedetails/?id=3854750614)
+- ACRE2
+- CBA
+- ran on a dedicated server in Arma 3
+- Teamspeak 3
+
+## Requirements (DCS)
+- Syria
+- DCS-gRPC for server host (comes with installer)*
+- SRS is recommended to be used alongside this mod for all Interflight/C2! 
+- Teamspeak 3
+
+*gRPC is needed if you are in singleplayer
+
+## Currently Known Caveats
+**This mod WILL be buggy! Please don't expect a perfect product!**
+- Arma aircraft dont show in DCS atm
+- Arma damage on DCS ground units can only count as a kill
+- There isn't any civilian human models in DCS, so they dont exist in DCS.
+- Model matching isnt 100% perfect
+- DCS pilot IR lasers dont show in Arma
+- Both missions are set up kinda separately
+- Only VHF + UHF goes to ACRE
+- With the weather sync, if it's changed in Zeus, it won't reflect in DCS
 
 ## Contributing
 i wont lie to you, everything under rSync.Core is a mess of spaghetti code and claude, i barely made it work lmfao
 please do contribute (do know what you're doing, i will deny "claude do dis plz" requests), and i will not accept PRs that make the code worse, and i will not accept PRs that are not tested and working
+
+## Credits
+- [DCS-SimpleRadio Standalone](https://github.com/ciribob/DCS-SimpleRadioStandalone) (GPL-3.0): cockpit radio export, input handling, radio panel layout
+- [DCS-gRPC](https://github.com/DCS-gRPC/rust-server) (AGPL-3.0)
+- [ACRE2](https://github.com/IDI-Systems/acre2) (GPL-3.0)
+- [MahApps.Metro](https://github.com/MahApps/MahApps.Metro) (MIT): app UI styling
 
 ## License
 
