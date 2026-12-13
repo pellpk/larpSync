@@ -24,7 +24,7 @@ this mod pretty much merges the two games xD
 - Units show on maps (like cTab)
 
 ## Install
-Download @ [Releases](../../releases), Check out [INSTALL.txt](INSTALL.txt) for DCS, Arma server and Arma player setup.
+Download @ [Releases](../../releases), Check out [INSTALL.md](INSTALL.md) for DCS, Arma server and Arma player setup.
 
 ## Building
 - App: open `CAS-Sync/rSync.slnx` in Visual Studio (.NET 8)
