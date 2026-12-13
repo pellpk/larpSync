@@ -31,7 +31,7 @@ Download @ [Releases](../../releases), Check out [INSTALL.txt](INSTALL.txt) for 
 
 ## Contributing
 i wont lie to you, everything under rSync.Core is a mess of spaghetti code and claude, i barely made it work lmfao
-please do contribute (do know what you're doing, i will deny "claude do dis plz" requests), but i will not accept PRs that make the code worse, and i will not accept PRs that are not tested and working
+please do contribute (do know what you're doing, i will deny "claude do dis plz" requests), and i will not accept PRs that make the code worse, and i will not accept PRs that are not tested and working
 
 ## License
 
