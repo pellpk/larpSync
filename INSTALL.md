@@ -1,89 +1,65 @@
 # Installing rSync
 
-rSync has three parts, and who needs what depends on how you play:
+Who needs what:
 
-| Who | Needs |
-|---|---|
-| **Arma server** | CBA, ACRE2, the Bekaa map, **@rSync** |
-| **Arma players** | The same modpack (incl. **@rSync**) + TeamSpeak 3 |
-| **DCS pilots** | DCS: Syria, TeamSpeak 3, the **rSync app** (installer) |
-| **DCS server** (multiplayer only) | The **rSync app** with DCS-gRPC, + the auto-connect hook |
+- **Arma server:** ACRE2 and @rSync
+- **Arma players:** same as above and TeamSpeak 3
+- **DCS pilots:** DCS with your desired map, TeamSpeak 3, and the rSync installer
+- **DCS server** (only if you're flying DCS multiplayer): the rSync installer, plus one little hook file (server installer coming soon!)
 
-Two ways to fly:
-- **Singleplayer DCS:** each pilot's own PC syncs their DCS with the Arma server. Simplest, good for 1-2 pilots.
-- **DCS multiplayer server:** the DCS server syncs everything with the Arma server, and pilots just join it. Use this for more than one or two pilots.
+You can fly DCS singleplayer, where your own PC does the syncing, or off a DCS multiplayer server, where the server does it for everyone. Singleplayer is easiest for one or two pilots. More than that, use a server.
 
----
+## Arma server
+#### [Will be changed on full release!]
+Load CBA, ACRE2, the [Bekaa map](https://steamcommunity.com/sharedfiles/filedetails/?id=3854750614) and @rSync. It needs to be a proper multiplayer server, dedicated is best.
 
-## 1. Arma server
+Once it's up, log in as admin and go to Options > Addon Options > rSync. Turn on "Allow apps on other PCs" and set a key. The key is the password. anyone who has it can hook an rSync app up to your server. Leave the port on 50150 unless you know what you're doing.
 
-1. **Mods.** Load CBA, ACRE2, the [Bekaa Valley map](https://steamcommunity.com/sharedfiles/filedetails/?id=3854750614) and **@rSync** (from the release). It has to be a multiplayer server; a dedicated server is best.
-2. **Settings.** In the game, as admin: *Options > Addon Options > rSync* (server tab):
-   - **Enabled:** on
-   - **Allow apps on other PCs:** on (otherwise only an app on the server itself can connect)
-   - **Key:** set a password. Anyone with it can connect an rSync app to your server.
-   - **Port:** 50150 unless you need another one
-3. **Port forwarding / firewall.** Open **TCP 50150** (or your port) on the server.
-4. **Mission.** Any mission on the Bekaa map works; rSync needs nothing placed in the editor.
+Then open TCP 50150 on the server (firewall / port forward, whatever your host needs).
 
-**Check it:** in the debug console, run `"rSync" callExtension ["status", []]`. It should say it's listening.
+Any mission on the Bekaa map works, you don't need to place anything in the editor. (though eden placed buildings dont sync atm)
 
-## 2. Arma players
+If you want to check it's running, stick this in the debug console: `"rSync" callExtension ["status", []]`. It should say it's listening.
 
-Load **@rSync** with the rest of the modpack (it's needed on clients too: it draws DCS weapons, smoke and F10 marks). Use TeamSpeak and ACRE as normal.
+## Arma players
 
-## 3. DCS pilots
+Just load @rSync with the rest of the modpack. Everyone needs it, not only the server, because it's what draws the DCS bombs, smoke and map marks on your end. TeamSpeak and ACRE work like normal.
 
-1. **Install TeamSpeak 3 first** (the installer puts the ACRE plugin into it).
-2. **Run `rSync Installer vX.X.X.exe`** from [Releases](../../releases).
-   - If Windows says *"Windows protected your PC"*: **More info > Run anyway**.
-   - Leave the boxes ticked. It installs:
-     - the rSync app
-     - the DCS scripts (rSync hook + cockpit radio export) into `Saved Games\DCS`
-     - DCS-gRPC (only needed for singleplayer, harmless otherwise)
-     - the ACRE2 TeamSpeak plugin (skipped if you already have it)
-   - On the DCS page, check it points at your `Saved Games\DCS` folder (the one with Config, Mods and Scripts in it).
-3. **Join the TeamSpeak** you were given.
-4. **Keep SRS** if you use it; rSync runs alongside it.
-5. **Don't run Arma on the same PC** as DCS.
+## DCS pilots
 
-### Flying singleplayer
-1. Open rSync, put in the Arma server's **IP** and **key**, keep **"Sync DCS units from this PC"** ticked, and hit **Connect**.
-2. Start a singleplayer mission on **Syria, in the Bekaa Valley**.
-3. Your jet should show up in Arma within a few seconds, and your cockpit radios in ACRE.
+Install TeamSpeak 3 first, the installer drops the ACRE plugin into it.
 
-### Flying on a DCS multiplayer server
-1. Open rSync, **untick "Sync DCS units from this PC"** and **tick Auto-Connect**.
-2. Join the DCS server. When you take a slot, the server tells rSync where the Arma server is and it connects by itself.
+Grab `rSync Installer vX.X.X.exe` from [Releases](../../releases) and run it. Leave all the boxes ticked. When it asks for your DCS folder, make sure it's your `Saved Games\DCS` folder!
 
-### Radios and push-to-talk
-- rSync follows your cockpit radios: tune in the jet and ACRE follows. Only VHF/UHF (30-512 MHz, AM/FM) radios go to ACRE.
-- Set a push-to-talk for each radio in rSync's **Settings** tab (keyboard or HOTAS). The cockpit's own PTT works too.
-- **Open Radio** shows a small panel with your radios, volumes and who's talking.
+Then hop in the TeamSpeak you were given. Keep SRS running if you use it, rSync sits alongside it fine.
 
-## 4. DCS multiplayer server
+**Flying singleplayer:** open rSync, put in the Arma server's IP and the key, leave "Sync DCS units from this PC" ticked, and hit Connect. Load your singleplayer mission on Syria. Give it a few seconds and your jet should be in Arma and your radios in ACRE.
 
-1. **On the DCS server PC**, run the rSync installer with **DCS-gRPC** ticked, pointing it at the server's `Saved Games\DCS` folder.
-2. **Auto-connect for pilots:** copy `dcs-server\rSync-AutoConnect.lua` from the rSync install folder (`%LOCALAPPDATA%\Programs\rSync`) into the server's `Saved Games\DCS\Scripts\Hooks\`. Open it and fill in:
-   ```lua
-   local ARMA_HOST = "1.2.3.4"   -- the Arma server's public IP
-   local ARMA_PORT = "50150"
-   local ARMA_KEY  = "your key"
-   ```
-3. **Run rSync on the server** with **"Sync DCS units from this PC"** ticked, put in the Arma server's IP and key, and **Connect**. Leave it running while the DCS server runs.
-4. Start the mission (Syria, Bekaa area).
+**Flying on a DCS server:** open rSync, untick "Sync DCS units from this PC" and tick Auto-Connect. Join the server and grab a slot, and rSync connects to Arma by itself.
 
-**Time and weather:** when the DCS server loads a mission, rSync gives it Arma's time of day, date and clouds by reloading it once, in the first couple of minutes. That's normal. Fog follows Arma live.
+**Radios:** rSync follows what you do in the cockpit, so tune your radios in the jet like normal. Only VHF and UHF radios (30-512 MHz) make it over to ACRE. You can set push-to-talk for each radio in the Settings tab (keyboard or HOTAS), and the jet's own PTT works too. "Open Radio Panel" gives you a little window with your radios and who's talking.
+
+## DCS server
+#### [Will be changed on full release!]
+
+Only needed if you're running DCS multiplayer.
+
+1. Run the rSync installer on the server PC with DCS-gRPC ticked, and point it at the server's `Saved Games\DCS` folder.
+2. In the rSync install folder (`%LOCALAPPDATA%\Programs\rSync`) there's `dcs-server\rSync-AutoConnect.lua`. Copy it into the server's `Saved Games\DCS\Scripts\Hooks\`, open it, and put in the Arma server's IP, port and key at the top. That's what tells pilots' rSync where to connect.
+3. Open rSync on the server, leave "Sync DCS units from this PC" ticked, put in the Arma IP and key, and Connect. Leave it running as long as the DCS server is up.
+4. Start your mission.
+
+Heads up: when the DCS server loads a mission, it'll reload once within the first couple of minutes. That's rSync giving it Arma's time of day and clouds, since DCS can't change those mid-mission.
 
 ## Updating
 
-- **rSync app:** from 0.5.0 on, rSync tells you when there's an update; click **Yes**. Or run **Update rSync** from the Start Menu. (Older versions: install the new one over the top; settings are kept.)
-- **Arma:** replace **@rSync** on the server and in the modpack with the one from the new release. The app and the mod should be from the same release.
+From 0.5.0 on, rSync tells you when there's a new version, click Yes and it sorts itself out. You can also run "Update rSync" from the Start Menu. On anything older, just run the new installer over the top, your settings stay.
 
-## If something doesn't work
+On the Arma side, swap @rSync on the server and in the modpack for the one from the new release. Keep the app and the mod on the same version.
 
-- **rSync can't connect to Arma:** check the IP, the key, that "Allow apps on other PCs" is on, and that TCP 50150 is open on the Arma server.
-- **"DCS-gRPC not reachable"** (singleplayer): is DCS running a mission? Was DCS-gRPC ticked in the installer? `Saved Games\DCS\Config\dcs-grpc.lua` should have `evalEnabled = true`.
-- **No cockpit radios in rSync:** the DCS box in the installer adds a line to `Saved Games\DCS\Scripts\Export.lua`. Check it's there (it mentions `rSync-Export.lua`).
-- **Can't hear anyone / no ACRE:** is the ACRE plugin enabled in TeamSpeak (*Tools > Options > Addons*)? Are you in the right TeamSpeak channel?
-- **Logs:** rSync's log is in `%LOCALAPPDATA%\rSync\logs` (also under **Show Log** in the app). DCS's is `Saved Games\DCS\Logs\dcs.log` (search for `rSync`). Arma's is the server's `.rpt` (search for `rSync`).
+## When it doesn't work
+
+- **Can't connect to Arma:** double check the IP and key, that "Allow apps on other PCs" is on, and that 50150 is actually open on the server.
+- **"DCS-gRPC not reachable" in singleplayer:** DCS has to be in a mission, and DCS-gRPC has to have been ticked in the installer. `Saved Games\DCS\Config\dcs-grpc.lua` should have `evalEnabled = true` in it.
+- **No cockpit radios showing:** check `Saved Games\DCS\Scripts\Export.lua` has a line mentioning `rSync-Export.lua`. The installer adds it if the DCS box was ticked.
+- **No ACRE / can't hear anyone:** make sure the ACRE plugin is enabled in TeamSpeak and your audio is set up.

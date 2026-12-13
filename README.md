@@ -68,6 +68,8 @@ Download @ [Releases](../../releases), Check out [INSTALL.md](INSTALL.md) for DC
 i wont lie to you, everything under rSync.Core is a mess of spaghetti code and claude, i barely made it work lmfao
 please do contribute (do know what you're doing, i will deny "claude do dis plz" requests), and i will not accept PRs that make the code worse, and i will not accept PRs that are not tested and working
 
+Send your log in issues please!
+
 ## Credits
 - [DCS-SimpleRadio Standalone](https://github.com/ciribob/DCS-SimpleRadioStandalone) (GPL-3.0): cockpit radio export, input handling, radio panel ui
 - [DCS-gRPC](https://github.com/DCS-gRPC/rust-server) (AGPL-3.0)
