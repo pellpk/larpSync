@@ -27,7 +27,7 @@ this mod pretty much merges the two games xD
 - DCS weaponry hit in Arma
 - Map markers work both ways
 - Time and Weather sync
-- IR lasers, sparkle, and smoke sync
+- IR lasers, sparkle, flare, chaff and smoke sync
 - Units show on maps (like cTab)
 
 ## Install
@@ -64,6 +64,8 @@ Needs [This Mod on all clients and the server.](https://steamcommunity.com/share
 - Both missions are set up kinda separately
 - Only VHF + UHF goes to ACRE
 - With the weather sync, if it's changed in Zeus, it won't reflect in DCS
+- DCS weather sync is only one way, from Arma to DCS
+- no visible (non ir/sparkle) lasers in DCS
 
 ## Contributing
 i wont lie to you, everything under rSync.Core is a mess of spaghetti code and claude, i barely made it work lmfao
@@ -74,7 +76,7 @@ Send your log in issues please!
 ## Credits
 - [DCS-SimpleRadio Standalone](https://github.com/ciribob/DCS-SimpleRadioStandalone) (GPL-3.0): cockpit radio export, input handling, radio panel ui
 - [DCS-gRPC](https://github.com/DCS-gRPC/rust-server) (AGPL-3.0)
-- [ACRE2](https://github.com/IDI-Systems/acre2) (GPL-3.0)
+- [ACRE2](https://github.com/IDI-Systems/acre2) (GPL-3.0) radio sounds
 - [MahApps.Metro](https://github.com/MahApps/MahApps.Metro) (MIT): app UI styling
 
 ## License
