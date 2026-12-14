@@ -67,7 +67,7 @@
                     <CheckBox x:Name="chkSyncHere" Content="Sync DCS units from this PC" Margin="0,10,0,5"
                               Checked="chkSyncHere_Changed" Unchecked="chkSyncHere_Changed"/>
                     <CheckBox x:Name="chkMinimize" Content="Minimize to System Tray"
-                        Checked="chkSyncHere_Changed" Unchecked="chkSyncHere_Changed" Margin="0,5,0,5"/>
+                        Checked="chkMinimize_Changed" Unchecked="chkMinimize_Changed" Margin="0,5,0,5"/>
                     <Grid>
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="Auto"/>

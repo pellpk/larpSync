@@ -57,6 +57,7 @@ namespace rSync
             var s = AppSettings.Current;
             txtPilotName.Text = s.PilotName;
             chkSyncHere.IsChecked = s.SyncOnThisPc;
+            chkMinimize.IsChecked = s.MinimizeToTray;
             bindTexts = new[] { txtBind1, txtBind2, txtBind3, txtBind4, txtBind5, txtBind6 };
             earBoxes = new[] { cmbEar1, cmbEar2, cmbEar3, cmbEar4, cmbEar5, cmbEar6 };
             for (int i = 0; i < 6; i++)

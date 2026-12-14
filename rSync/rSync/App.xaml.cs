@@ -20,8 +20,8 @@ namespace rSync
 
             if (createdNew == false)
             {
-                MessageBox.Show("rSync is already running.", "rSync", MessageBoxButton.OK, MessageBoxImage.Information);
-                StartupUri = null!;          // no main window this time (the ! tells C# the null is on purpose)
+                MessageBox.Show("rSync is already running!", "rSync", MessageBoxButton.OK, MessageBoxImage.Information);
+                StartupUri = null!;          
                 Shutdown();
                 return;
             }
