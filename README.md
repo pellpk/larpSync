@@ -62,7 +62,6 @@ Needs [This Mod on all clients and the server.](https://steamcommunity.com/share
 - Model matching isnt 100% perfect
 - DCS pilot IR lasers dont show in Arma
 - Both missions are set up kinda separately
-- Only VHF + UHF goes to ACRE
 - With the weather sync, if it's changed in Zeus, it won't reflect in DCS
 - DCS weather sync is only one way, from Arma to DCS
 - no visible (non ir/sparkle) lasers in DCS
