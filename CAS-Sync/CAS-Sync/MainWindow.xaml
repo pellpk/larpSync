@@ -64,8 +64,10 @@
                 <StackPanel Margin="12,5,12,0">
                     <Label Content="DCS name:"/>
                     <TextBox x:Name="txtPilotName" Height="20" LostFocus="txtPilotName_LostFocus" ToolTip="Leave blank to use your default DCS name"/>
-                    <CheckBox x:Name="chkSyncHere" Content="Sync DCS units from this PC" Margin="0,10,0,6"
+                    <CheckBox x:Name="chkSyncHere" Content="Sync DCS units from this PC" Margin="0,10,0,5"
                               Checked="chkSyncHere_Changed" Unchecked="chkSyncHere_Changed"/>
+                    <CheckBox x:Name="chkMinimize" Content="Minimize to System Tray"
+                        Checked="chkSyncHere_Changed" Unchecked="chkSyncHere_Changed" Margin="0,5,0,5"/>
                     <Grid>
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="Auto"/>

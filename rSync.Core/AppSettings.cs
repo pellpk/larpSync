@@ -13,6 +13,8 @@ public sealed class AppSettings
     public string ArmaKey { get; set; } = "";
     public bool AutoConnect { get; set; }
 
+    public bool MinimizeToTray { get; set; }
+
     /// <summary>Your DCS player name. Empty = read it from DCS automatically.</summary>
     public string PilotName { get; set; } = "";
     /// <summary>Run the DCS unit sync on this PC. Turn off when flying on a DCS multiplayer server.</summary>

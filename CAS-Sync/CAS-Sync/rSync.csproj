@@ -9,6 +9,7 @@
     <UseWPF>true</UseWPF>
     <ApplicationIcon>9875-steamfacepalm.ico</ApplicationIcon>
 	<Version>0.6.3</Version>
+	<UseWindowsForms>true</UseWindowsForms>
   </PropertyGroup>
 
   <ItemGroup>
@@ -24,5 +25,12 @@
   <ItemGroup>
     <ProjectReference Include="..\..\rSync.Core\rSync.Core.csproj" />
   </ItemGroup>
+
+  <Target Name="NoWinFormsUsings" BeforeTargets="GenerateGlobalUsings">
+    <ItemGroup>
+      <Using Remove="System.Windows.Forms" />
+      <Using Remove="System.Drawing" />
+    </ItemGroup>
+  </Target>
 
 </Project>

@@ -1,4 +1,5 @@
-﻿using System.Diagnostics;
+﻿using System.ComponentModel;
+using System.Diagnostics;
 using System.IO;
 using System.Text;
 using System.Windows;
@@ -30,6 +31,8 @@ namespace rSync
         private readonly DispatcherTimer hookTimer = new() { Interval = TimeSpan.FromSeconds(3) };
         private readonly List<string> log = new();
         private bool logErrorShown = false;
+        private System.Windows.Forms.NotifyIcon? trayIcon;   // in the notification area while hidden there
+        private bool reallyQuit = false;                     // true when quitting for real
         // settings tab
         private bool loading;
         private InputManager? input;
@@ -72,7 +75,74 @@ namespace rSync
             {
                 if (s.AutoConnect && s.ArmaAddress != "") await Connect(s.ArmaAddress, s.ArmaKey, s.SyncOnThisPc);
             };
-            Closed += async (_, _) => await Disconnect();
+            MakeTrayIcon();
+            Closed += async (_, _) =>
+            {
+                if (trayIcon != null)
+                {
+                    trayIcon.Visible = false;     // or a dead icon stays in the tray until you hover it
+                    trayIcon.Dispose();
+                }
+                if (radioPanel != null)
+                {
+                    radioPanel.Close();       // the panel goes with the main window
+                }
+                await Disconnect();
+            };
+        }
+
+        // the tray icon
+        private void MakeTrayIcon()
+        {
+            System.Windows.Forms.ToolStripMenuItem open = new System.Windows.Forms.ToolStripMenuItem("Open");
+            open.Click += (_, _) => ShowFromTray();
+            System.Windows.Forms.ToolStripMenuItem quit = new System.Windows.Forms.ToolStripMenuItem("Quit");
+            quit.Click += (_, _) =>
+            {
+                reallyQuit = true;
+                Close();
+            };
+            System.Windows.Forms.ContextMenuStrip menu = new System.Windows.Forms.ContextMenuStrip();
+            menu.Items.Add(open);
+            menu.Items.Add(quit);
+
+            trayIcon = new System.Windows.Forms.NotifyIcon();
+            string? exe = Environment.ProcessPath;
+            if (exe != null)
+            {
+                trayIcon.Icon = System.Drawing.Icon.ExtractAssociatedIcon(exe);
+            }
+            trayIcon.Text = "rSync";
+            trayIcon.ContextMenuStrip = menu;
+            trayIcon.DoubleClick += (_, _) => ShowFromTray();
+            trayIcon.Visible = false;
+        }
+
+        private void ShowFromTray()
+        {
+            Show();
+            WindowState = WindowState.Normal;
+            Activate();
+            if (trayIcon != null)
+            {
+                trayIcon.Visible = false;
+            }
+        }
+
+        // closing with "minimize to tray" on
+        protected override void OnClosing(CancelEventArgs e)
+        {
+            if (AppSettings.Current.MinimizeToTray && !reallyQuit)
+            {
+                e.Cancel = true;
+                Hide();
+                if (trayIcon != null)
+                {
+                    trayIcon.Visible = true;
+                }
+                return;
+            }
+            base.OnClosing(e);
         }
 
         private async void MainWindow_Loaded(object sender, RoutedEventArgs e)
@@ -95,6 +165,7 @@ namespace rSync
                     if (File.Exists(updater))
                     {
                         Process.Start(new ProcessStartInfo(updater) { UseShellExecute = true });
+                        reallyQuit = true;
                         Application.Current.Shutdown();
                     }
                     else
@@ -170,12 +241,20 @@ namespace rSync
             acre.Log += line => Dispatcher.Invoke(() => { log.Add(line); WriteLogToFile(line); });
             await acre.StartAsync();
 
+            if (radioPanel != null)
+            {
+                radioPanel.Attach(acre);
+            }
+
             btnConnect.Content = "Disconnect";
         }
 
         private async Task Disconnect()
         {
-            radioPanel?.Close();
+            if (radioPanel != null)
+            {
+                radioPanel.Detach();
+            }
             if (sync != null) { await sync.StopAsync(); sync = null; }
             if (acre != null) { await acre.StopAsync(); acre = null; }
             connectedTo = "";
@@ -198,7 +277,7 @@ namespace rSync
             await Connect(hook.ArmaAddress, hook.ArmaKey, syncHere: false);   // the DCS server runs the sync
         }
 
-        // the radio's status: TeamSpeak dot, who you are, and Arma/DCS when the sync isn't running here
+        // radio status
         private void ShowRadioStatus(AcreStatus s)
         {
             SetDot(dotTS, s.TeamSpeak, s.TeamSpeak == LinkState.Connected ? "ACRE plugin connected" : s.Detail);
@@ -260,7 +339,6 @@ namespace rSync
 
         private void btnOpenRadio_Click(object sender, RoutedEventArgs e)
         {
-            if (acre == null) { MessageBox.Show("Connect first.", "rSync"); return; }
             if (radioPanel != null) { radioPanel.Activate(); return; }
             radioPanel = new RadioPanel(acre);
             radioPanel.Closed += (_, _) => radioPanel = null;
@@ -271,6 +349,13 @@ namespace rSync
         {
             if (loading) return;
             AppSettings.Current.AutoConnect = chkAutoConnect.IsChecked == true;
+            AppSettings.Current.Save();
+        }
+
+        private void chkMinimize_Changed(object sender, RoutedEventArgs e)
+        {
+            if (loading) return;
+            AppSettings.Current.MinimizeToTray = chkMinimize.IsChecked == true;
             AppSettings.Current.Save();
         }
 

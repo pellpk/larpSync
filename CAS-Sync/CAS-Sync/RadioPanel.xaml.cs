@@ -13,7 +13,7 @@ namespace rSync
         private static readonly Brush Green = new SolidColorBrush(Color.FromRgb(0x00, 0xFF, 0x00));
         private static readonly Brush TxGreen = new SolidColorBrush(Color.FromRgb(0x96, 0xFF, 0x6D));
 
-        private readonly AcreConnector acre;
+        private AcreConnector? acre;
         private readonly Border[] blocks;
         private readonly TextBlock[] names;
         private readonly TextBox[] freqs;
@@ -24,7 +24,7 @@ namespace rSync
         private bool updating;                    // true while we set the controls ourselves
         private int editing;                      // radio whose frequency is being typed in
 
-        public RadioPanel(AcreConnector acre)
+        public RadioPanel(AcreConnector? acre)
         {
             updating = true;
             InitializeComponent();
@@ -38,9 +38,35 @@ namespace rSync
             downs = new[] { down1, down2, down3, down4, down5, down6 };
             updating = false;
 
+            if (acre == null) { ShowDisconnected(); }
+            else { acre.StatusChanged += OnStatus; Show(acre.Status ); }
+
+            Closed += PanelClosed;
+        }
+
+        // connected while the panel is open: start showing the radios
+        public void Attach(AcreConnector a)
+        {
+            acre = a;
             acre.StatusChanged += OnStatus;
-            Closed += (_, _) => acre.StatusChanged -= OnStatus;   // stop updating a closed window
             Show(acre.Status);
+        }
+
+        // disconnected while the panel is open: back to DISCONNECTED
+        public void Detach()
+        {
+            if (acre != null)
+            {
+                acre.StatusChanged -= OnStatus;
+            }
+            acre = null;
+            last = null;
+            ShowDisconnected();
+        }
+
+        private void PanelClosed(object? sender, EventArgs e)
+        {
+            if (acre != null) acre.StatusChanged -= OnStatus;
         }
 
         private void OnStatus(AcreStatus s) => Dispatcher.Invoke(() => Show(s));
@@ -81,10 +107,30 @@ namespace rSync
             updating = false;
         }
 
+        private void ShowDisconnected()
+        {
+            updating = true;
+            txtTitle.Text = "rSync";
+
+            for (int i = 0; i < 6; i++)
+            {
+                blocks[i].Visibility = Visibility.Visible;
+                names[i].Text = $"Radio {i + 1}";
+                freqs[i].Text = "DISCONNECTED";
+                freqs[i].Foreground = Brushes.Red;
+                dots[i].Fill = Brushes.Red;
+                volumes[i].Value = 0;
+            }
+            updating = false;
+        }
+
         private void Tune(int radio, double mhz)
         {
             var f = Math.Round(Math.Clamp(mhz, 30, 512), 3);
-            acre.SetFrequency(radio, f);
+            if (acre != null)
+            {
+                acre.SetFrequency(radio, f);
+            }
             AppSettings.Current.Radio(radio).MHz = f;
             AppSettings.Current.Save();
         }
@@ -128,7 +174,7 @@ namespace rSync
         {
             if (updating) return;
             int radio = int.Parse((string)((Slider)sender).Tag);
-            acre.SetVolume(radio, e.NewValue / 100);
+            if  (acre != null) acre.SetVolume(radio, e.NewValue / 100);
             AppSettings.Current.Radio(radio).Volume = e.NewValue / 100;
             AppSettings.Current.Save();
         }
