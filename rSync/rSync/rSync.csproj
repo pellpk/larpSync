@@ -8,7 +8,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <UseWPF>true</UseWPF>
     <ApplicationIcon>9875-steamfacepalm.ico</ApplicationIcon>
-	<Version>0.6.3</Version>
+	<Version>0.7.0</Version>
 	<UseWindowsForms>true</UseWindowsForms>
   </PropertyGroup>
 

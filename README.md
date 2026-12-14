@@ -35,7 +35,7 @@ Download @ [Releases](../../releases), Check out [INSTALL.md](INSTALL.md) for DC
 Needs [This Mod on all clients and the server.](https://steamcommunity.com/sharedfiles/filedetails/?id=3855590370)
 
 ## Building
-- App: open `CAS-Sync/rSync.slnx` in Visual Studio (.NET 8)
+- App: open `rSync/rSync.slnx` in Visual Studio (.NET 8)
 - Arma mod: `python tools/mkpbo.py`
 - Installer: `installer/build-installer.ps1` (needs Inno Setup 7)
 

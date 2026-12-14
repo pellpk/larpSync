@@ -6,6 +6,9 @@ using RurouniJones.Dcs.Grpc.V0.Metadata;
 
 namespace rSync.Core.Dcs;
 
+/// <summary>One of DCS's own static objects. FwdX/FwdZ: which way it faces (DCS x north, z east).</summary>
+public sealed record DcsStatic(string Name, string Type, double Lat, double Lon, double Alt, double FwdX, double FwdZ, bool Dead);
+
 /// <summary>A DCS unit from one snapshot, still in DCS terms.</summary>
 /// <param name="Coalition">0 neutral, 1 red, 2 blue.</param>
 /// <param name="Kind">plane, heli, boat, man, tank, apc or car (the type map can refine it).</param>
@@ -14,9 +17,6 @@ namespace rSync.Core.Dcs;
 /// <param name="Forward">DCS frame vectors: x north, y up, z east.</param>
 /// <param name="Life">0..1, how much health it has left.</param>
 /// <param name="Gear">Planes: landing gear 1 down .. 0 up, -1 unknown.</param>
-/// <summary>One of DCS's own static objects. FwdX/FwdZ: which way it faces (DCS x north, z east).</summary>
-public sealed record DcsStatic(string Name, string Type, double Lat, double Lon, double Alt, double FwdX, double FwdZ, bool Dead);
-
 public sealed record DcsUnit(string Id, string Type, int Coalition, string Kind, double Lat, double Lon, double Alt, double Agl,
     (double X, double Y, double Z) Forward, (double X, double Y, double Z) Up, (double X, double Y, double Z) Velocity, string Name,
     double Life = 1, double Gear = -1);

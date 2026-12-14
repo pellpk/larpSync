@@ -62,7 +62,7 @@ Refresh 'ACRE2' 'IDI-Systems/acre2' 'acre' {
 }
 
 # the app and the updater, each one self-contained exe
-foreach ($proj in @('CAS-Sync\CAS-Sync\rSync.csproj', 'CAS-Sync\rSync.Updater\rSync.Updater.csproj')) {
+foreach ($proj in @('rSync\rSync\rSync.csproj', 'rSync\rSync.Updater\rSync.Updater.csproj')) {
     Write-Host "Publishing $proj..."
     dotnet publish (Join-Path $repo $proj) -c Release -r win-x64 --self-contained true `
         -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true `
@@ -71,7 +71,7 @@ foreach ($proj in @('CAS-Sync\CAS-Sync\rSync.csproj', 'CAS-Sync\rSync.Updater\rS
 }
 
 # the version: <Version> in rSync.csproj, so it's only set in one place
-$version = ([xml](Get-Content (Join-Path $repo 'CAS-Sync\CAS-Sync\rSync.csproj'))).Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1
+$version = ([xml](Get-Content (Join-Path $repo 'rSync\rSync\rSync.csproj'))).Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1
 if (-not $version) { throw 'No <Version> in rSync.csproj' }
 Write-Host "Version $version"
 
@@ -85,7 +85,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Inno Setup failed' }
 Write-Host "Publishing rSync Server..."
 $serverOut = Join-Path $here 'publish-server'
 Remove-Item $serverOut -Recurse -Force -ErrorAction SilentlyContinue
-dotnet publish (Join-Path $repo 'CAS-Sync\rSync.Server\rSync.Server.csproj') -c Release -r win-x64 --self-contained true `
+dotnet publish (Join-Path $repo 'rSync\rSync.Server\rSync.Server.csproj') -c Release -r win-x64 --self-contained true `
     -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true `
     -p:DebugType=none -p:GenerateDocumentationFile=false -o $serverOut -nologo -v q
 if ($LASTEXITCODE -ne 0) { throw 'dotnet publish failed: rSync Server' }

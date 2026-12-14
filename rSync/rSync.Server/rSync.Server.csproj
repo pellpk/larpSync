@@ -8,7 +8,7 @@
     <AssemblyName>rSync Server</AssemblyName>
     <RootNamespace>rSync.Server</RootNamespace>
     <Version>0.1.0</Version>
-    <ApplicationIcon>..\CAS-Sync\9875-steamfacepalm.ico</ApplicationIcon>
+    <ApplicationIcon>..\rSync\9875-steamfacepalm.ico</ApplicationIcon>
   </PropertyGroup>
 
   <ItemGroup>

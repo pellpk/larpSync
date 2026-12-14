@@ -52,7 +52,7 @@ namespace rSync
 
             lblConnectedAs.Content = "Not Connected!";
 
-            // settings tab: fill in the saved settings 
+            // settings tab
             loading = true;
             var s = AppSettings.Current;
             txtPilotName.Text = s.PilotName;
@@ -80,12 +80,12 @@ namespace rSync
             {
                 if (trayIcon != null)
                 {
-                    trayIcon.Visible = false;     // or a dead icon stays in the tray until you hover it
+                    trayIcon.Visible = false;    
                     trayIcon.Dispose();
                 }
                 if (radioPanel != null)
                 {
-                    radioPanel.Close();       // the panel goes with the main window
+                    radioPanel.Close();       
                 }
                 await Disconnect();
             };
@@ -160,7 +160,6 @@ namespace rSync
                     MessageBoxButton.YesNo);
                 if (answer == MessageBoxResult.Yes)
                 {
-                    // the updater sits next to rSync.exe; without it (e.g. running from Visual Studio) open the download instead
                     string updater = System.IO.Path.Combine(AppContext.BaseDirectory, "Update rSync.exe");
                     if (File.Exists(updater))
                     {
@@ -213,6 +212,7 @@ namespace rSync
                 });
                 sync.StatusChanged += s => Dispatcher.Invoke(() => ShowStatus(s));
                 sync.Log += line => Dispatcher.Invoke(() => { log.Add(line); WriteLogToFile(line); });
+                sync.MissionPatchOffer += (mission, summary) => Dispatcher.BeginInvoke(() => OfferMissionPatch(mission, summary));
                 await sync.StartAsync(); // returns straight away, reconnects itself
             }
             else
@@ -247,6 +247,22 @@ namespace rSync
             }
 
             btnConnect.Content = "Disconnect";
+        }
+
+        // singleplayer weather fix...
+        // DCS is shit and can't change time or clouds mid-mission, so we need to rewrite the .miz
+        private void OfferMissionPatch(string mission, string summary)
+        {
+            if (sync == null) return;
+            MessageBoxResult answer = MessageBox.Show(
+                "Arma's time and weather (" + summary + ") aren't in your DCS mission.\n\n" +
+                "Write them into " + System.IO.Path.GetFileName(mission) + "? You'll need to restart the mission in DCS.\n" +
+                "The original is kept as a backup in the same folder.",
+                "rSync", MessageBoxButton.YesNo, MessageBoxImage.Question);
+            if (answer == MessageBoxResult.Yes)
+            {
+                sync.PatchSingleplayerMission(mission);
+            }
         }
 
         private async Task Disconnect()

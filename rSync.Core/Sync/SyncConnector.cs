@@ -89,6 +89,9 @@ public sealed class SyncConnector : IAsyncDisposable
     private (double Visibility, double Thickness) _fogSent = (-1, -1);
     private string _dcsMarksSent = "";
     private int _patchedLoad;
+    private int _offeredLoad;
+    private readonly Dictionary<string, string> _spPatched = new(StringComparer.OrdinalIgnoreCase);  // mission -> what it was given
+    private volatile bool _sayRestart;
 
     private SyncStatus _status = new(LinkState.Off, "", LinkState.Off, "", "", "", "", 0, 0);
 
@@ -96,6 +99,11 @@ public sealed class SyncConnector : IAsyncDisposable
     public event Action<SyncStatus>? StatusChanged;
     /// <summary>A human-readable log line (already timestamped).</summary>
     public event Action<string>? Log;
+    /// <summary>
+    /// Singleplayer: the running mission doesn't have Arma's time and weather. Ask the user, and on yes call
+    /// <see cref="PatchSingleplayerMission"/>. Args: the mission file, and a short "14:30, overcast 60%" summary.
+    /// </summary>
+    public event Action<string, string>? MissionPatchOffer;
 
     public SyncStatus Status => _status;
     public bool Running => _task is { IsCompleted: false };
@@ -469,8 +477,30 @@ public sealed class SyncConnector : IAsyncDisposable
             await _dcs.SetFogAsync(fog.Visibility, fog.Thickness, ct);
         }
 
-        // time of day, date and clouds: only when a mission has just loaded on a DCS server
         var hs = HookStatus.Read(_s.DcsSavedGames);
+
+        // singleplayer can't load missions, so offer to write Arma's time and weather into the mission file
+        if (_sayRestart)
+        {
+            _sayRestart = false;
+            await _dcs.CallAsync("trigger.action.outText('rSync: Arma\\'s time and weather are in the mission now. Restart the mission to get them.', 20) return 0", ct);
+        }
+        // (not a mission started from the editor: DCS runs those from a temp copy, which a restart doesn't reread)
+        if (hs is { IsCurrent: true, Multiplayer: false } && hs.MissionFile != "" && File.Exists(hs.MissionFile)
+            && !hs.MissionFile.Contains(@"\Temp\", StringComparison.OrdinalIgnoreCase)
+            && hs.LoadId != _offeredLoad && env.Date.Length >= 5)
+        {
+            _offeredLoad = hs.LoadId;
+            string want = EnvSignature(env);
+            _spPatched.TryGetValue(hs.MissionFile, out var had);
+            if (had != want)
+            {
+                string summary = $"{env.Date[3]:00}:{env.Date[4]:00}, {env.Date[2]}/{env.Date[1]}/{env.Date[0]}, overcast {Math.Round(env.Overcast * 100)}%";
+                MissionPatchOffer?.Invoke(hs.MissionFile, summary);
+            }
+        }
+
+        // time of day, date and clouds: only when a mission has just loaded on a DCS server
         if (hs is not { IsCurrent: true, Server: true, Multiplayer: true, WantPatch: true } || hs.LoadId == _patchedLoad
             || hs.MissionFile == "" || !File.Exists(hs.MissionFile) || hs.Folder == "") return;
         _patchedLoad = hs.LoadId;
@@ -484,6 +514,38 @@ public sealed class SyncConnector : IAsyncDisposable
                 : "DCS: reloading the mission with Arma's weather");
         }
         catch (Exception e) { Write("DCS: couldn't give the mission Arma's time and weather: " + e.Message); }
+    }
+
+    // time to the quarter hour and clouds to 10%: smaller changes aren't worth a restart
+    private static string EnvSignature(ArmaEnv env) =>
+        $"{env.Date[0]}-{env.Date[1]}-{env.Date[2]} {env.Date[3]}:{env.Date[4] / 15} {Math.Round(env.Overcast * 10)}";
+
+    /// <summary>
+    /// Writes Arma's time, date and clouds into a singleplayer mission file (the original is backed up once as
+    /// .rsync-backup.miz next to it) and tells the pilot in DCS to restart the mission.
+    /// </summary>
+    public bool PatchSingleplayerMission(string missionFile)
+    {
+        var env = _env;
+        if (env == null || env.Date.Length < 5) return false;
+        try
+        {
+            string backup = Path.ChangeExtension(missionFile, ".rsync-backup.miz");
+            if (!File.Exists(backup)) File.Copy(missionFile, backup);
+            string tmpDir = Path.Combine(Path.GetTempPath(), "rSync");
+            string patched = MissionPatch.Write(missionFile, tmpDir, env);
+            File.Copy(patched, missionFile, true);
+            File.Delete(patched);
+            _spPatched[missionFile] = EnvSignature(env);
+            _sayRestart = true;
+            Write($"DCS: wrote Arma's time and weather into {Path.GetFileName(missionFile)} (backup: {Path.GetFileName(backup)}). Restart the mission.");
+            return true;
+        }
+        catch (Exception e)
+        {
+            Write("DCS: couldn't write Arma's time and weather into the mission: " + e.Message);
+            return false;
+        }
     }
 
     private DcsLua.MarkDraw? ToMarkDraw(ArmaMarker m)
