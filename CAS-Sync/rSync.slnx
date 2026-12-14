@@ -2,4 +2,5 @@
   <Project Path="../rSync.Core/rSync.Core.csproj" />
   <Project Path="CAS-Sync/rSync.csproj" />
   <Project Path="rSync.Updater/rSync.Updater.csproj" />
+  <Project Path="rSync.Server/rSync.Server.csproj" />
 </Solution>

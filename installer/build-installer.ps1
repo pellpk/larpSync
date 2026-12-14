@@ -81,4 +81,22 @@ $iscc = @("$env:LOCALAPPDATA\Programs\Inno Setup 7\ISCC.exe", "${env:ProgramFile
 if (-not $iscc) { throw 'Inno Setup 7 not found' }
 & $iscc /Q "/DAppVersion=$version" (Join-Path $here 'rSync.iss')
 if ($LASTEXITCODE -ne 0) { throw 'Inno Setup failed' }
+# rSync Server for DCS server admins: its own zip next to the installer
+Write-Host "Publishing rSync Server..."
+$serverOut = Join-Path $here 'publish-server'
+Remove-Item $serverOut -Recurse -Force -ErrorAction SilentlyContinue
+dotnet publish (Join-Path $repo 'CAS-Sync\rSync.Server\rSync.Server.csproj') -c Release -r win-x64 --self-contained true `
+    -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true `
+    -p:DebugType=none -p:GenerateDocumentationFile=false -o $serverOut -nologo -v q
+if ($LASTEXITCODE -ne 0) { throw 'dotnet publish failed: rSync Server' }
+$dcsOut = Join-Path $serverOut 'DCS Saved Games'
+New-Item -ItemType Directory -Force $dcsOut | Out-Null
+Copy-Item (Join-Path $here 'payload\dcs-grpc\*') $dcsOut -Recurse -Exclude 'release.txt' -Force
+New-Item -ItemType Directory -Force (Join-Path $dcsOut 'Scripts\Hooks') | Out-Null
+Copy-Item (Join-Path $repo 'dcs\Scripts\Hooks\rSync-hook.lua') (Join-Path $dcsOut 'Scripts\Hooks')
+Copy-Item (Join-Path $repo 'dcs\Scripts\Hooks\rSync-AutoConnect.lua') (Join-Path $dcsOut 'Scripts\Hooks')
+Copy-Item (Join-Path $here 'README-server.txt') $serverOut
+$zip = Join-Path $here "Output\rSync Server v$version.zip"
+Remove-Item $zip -ErrorAction SilentlyContinue
+Compress-Archive -Path (Join-Path $serverOut '*') -DestinationPath $zip
 Get-ChildItem (Join-Path $here 'Output') | Format-Table Name, @{ n = 'MB'; e = { [math]::Round($_.Length / 1MB, 1) } }
