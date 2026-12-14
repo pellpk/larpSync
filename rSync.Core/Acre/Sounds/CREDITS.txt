@@ -1,0 +1,4 @@
+These three radio sounds are ACRE2's own, unchanged, from its sys_sounds addon:
+Acre_GenericBeep (beep.b64), Acre_GenericClickOn (mic_click_new_on.b64), Acre_GenericClickOff (mic_click_new_off.b64).
+
+ACRE2 (c) ACRE2Team, https://github.com/IDI-Systems/acre2, licensed under the GNU GPL v3.

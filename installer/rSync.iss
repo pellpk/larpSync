@@ -77,6 +77,26 @@ begin
   Result := DcsPage.Values[0];
 end;
 
+// DCS World's install folder (the one with bin and Scripts): DCS's own registry entry, else Steam's, else the default
+function DefaultDcsInstall: String;
+var
+  Steam: String;
+begin
+  if RegQueryStringValue(HKCU, 'Software\Eagle Dynamics\DCS World', 'Path', Result) and DirExists(Result) then Exit;
+  if RegQueryStringValue(HKCU, 'Software\Eagle Dynamics\DCS World OpenBeta', 'Path', Result) and DirExists(Result) then Exit;
+  if RegQueryStringValue(HKCU, 'Software\Valve\Steam', 'SteamPath', Steam) then
+  begin
+    Result := AddBackslash(Steam) + 'steamapps\common\DCSWorld';
+    if DirExists(Result) then Exit;
+  end;
+  Result := ExpandConstant('{commonpf}\Eagle Dynamics\DCS World');
+end;
+
+function DcsInstallDir: String;
+begin
+  Result := DcsPage.Values[1];
+end;
+
 // TeamSpeak's own plugins folder, from the registry (empty if TeamSpeak isn't installed)
 function TeamSpeakDir: String;
 begin
@@ -120,17 +140,21 @@ end;
 
 procedure InitializeWizard;
 begin
-  DcsPage := CreateInputDirPage(wpSelectTasks, 'DCS folder', 'Where is your DCS Saved Games folder?',
-    'Pick the DCS folder inside Saved Games (the one with Config, Mods and Scripts in it).', False, '');
-  DcsPage.Add('');
+  DcsPage := CreateInputDirPage(wpSelectTasks, 'DCS folders', 'Where are your DCS folders?',
+    'First the DCS folder inside Saved Games (the one with Config, Mods and Scripts in it). ' +
+    'Then where DCS World itself is installed (the one with bin and Scripts in it).', False, '');
+  DcsPage.Add('Saved Games\DCS:');
+  DcsPage.Add('DCS World install:');
   // /DCSDIR=... wins, then the folder picked last time (so silent updates go to the same place), then the default
   DcsPage.Values[0] := ExpandConstant('{param:DCSDIR|' + GetPreviousData('DcsDir', DefaultDcsDir) + '}');
+  DcsPage.Values[1] := ExpandConstant('{param:DCSINSTALL|' + GetPreviousData('DcsInstall', DefaultDcsInstall) + '}');
 end;
 
 // remember the DCS folder for the next install/update
 procedure RegisterPreviousData(PreviousDataKey: Integer);
 begin
   SetPreviousData(PreviousDataKey, 'DcsDir', DcsPage.Values[0]);
+  SetPreviousData(PreviousDataKey, 'DcsInstall', DcsPage.Values[1]);
 end;
 
 // only ask for the DCS folder if something goes into DCS
@@ -144,7 +168,7 @@ begin
   Result := True;
   if (CurPageID = wpSelectTasks) and WizardIsTaskSelected('acre') and (TeamSpeakDir = '')
      and not DirExists(ExpandConstant('{userappdata}\TS3Client')) then
-    Result := MsgBox('TeamSpeak 3 doesn''t look installed. Install it first so ACRE has somewhere to go.' + #13#10 +
+    Result := MsgBox('TeamSpeak 3 doesn''t look installed. You need to install it for ACRE2 to work.' + #13#10 +
       'Continue anyway?', mbConfirmation, MB_YESNO) = IDYES;
   if (CurPageID = DcsPage.ID) and not DirExists(DcsPage.Values[0]) then
     Result := MsgBox('That folder doesn''t exist. Use it anyway?', mbConfirmation, MB_YESNO) = IDYES;
@@ -164,6 +188,41 @@ begin
   end;
 end;
 
+// DCS-gRPC only starts if DCS's own Scripts\MissionScripting.lua loads it, right after ScriptingSystem.lua
+// (before DCS locks scripting down). DCS updates put that file back, so this runs on every install and update.
+procedure AddGrpcToMissionScripting;
+var
+  FileName, Line, Anchor, Text: String;
+  Raw: AnsiString;
+  P: Integer;
+begin
+  FileName := AddBackslash(DcsInstallDir) + 'Scripts\MissionScripting.lua';
+  Line := 'dofile(lfs.writedir()..[[Scripts\DCS-gRPC\grpc-mission.lua]])';
+  if not LoadStringFromFile(FileName, Raw) then
+  begin
+    if not WizardSilent then
+      MsgBox('Couldn''t find ' + FileName + '.' + #13#10 + #13#10 +
+        'DCS-gRPC won''t start until this line is added to DCS World\Scripts\MissionScripting.lua, ' +
+        'right under dofile(''Scripts/ScriptingSystem.lua''):' + #13#10 + #13#10 + Line, mbInformation, MB_OK);
+    Exit;
+  end;
+  Text := String(Raw);
+  if Pos('grpc-mission.lua', Text) > 0 then Exit;
+  Anchor := 'dofile(''Scripts/ScriptingSystem.lua'')';
+  P := Pos(Anchor, Text);
+  if P > 0 then
+    Insert(#13#10 + Line, Text, P + Length(Anchor))
+  else
+    Text := Line + #13#10 + Text;
+  if not SaveStringToFile(FileName, AnsiString(Text), False) then
+  begin
+    if not WizardSilent then
+      MsgBox('Windows wouldn''t let rSync change ' + FileName + ' (DCS is probably in Program Files).' + #13#10 + #13#10 +
+        'Open it as administrator and add this line right under dofile(''Scripts/ScriptingSystem.lua''):' + #13#10 + #13#10 +
+        Line, mbInformation, MB_OK);
+  end;
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
   if CurStep <> ssPostInstall then Exit;
@@ -177,5 +236,8 @@ begin
   begin
     AddLine(DcsDir('') + '\Config\dcs-grpc.lua', 'autostart = true', 'autostart = true');
     AddLine(DcsDir('') + '\Config\dcs-grpc.lua', 'evalEnabled = true', 'evalEnabled = true');
+    AddGrpcToMissionScripting;
+    // so rSync can tell you when a DCS update has taken the line out again
+    SaveStringToFile(ExpandConstant('{app}\dcs-install.txt'), AnsiString(DcsInstallDir), False);
   end;
 end;

@@ -293,6 +293,11 @@ function SR.exporter()
         _update.name = _data.UnitName
         _update.unit = _data.Name
         _update.unitId = LoGetPlayerPlaneId()
+        -- rSync: countermeasures left, so Arma can drop flares/chaff from its copy of the jet
+        pcall(function()
+            local cm = LoGetSnares()
+            if cm then _update.rsyncCm = { flare = cm.flare or -1, chaff = cm.chaff or -1 } end
+        end)
 
         local _latLng,_point = SR.exportPlayerLocation(_data)
 

@@ -102,7 +102,10 @@ switch (_mode) do {
                 }];
             };
             case "wx": {
-                _a params ["", "_id", "_cat", "_kg", "_pos", "_agl", "_vel", ["_smoke", false], ["_type", ""], ["_target", -1]];
+                _a params ["", "_id", "_cat", "_kg", "_pos", "_agl", "_vel", ["_smoke", false], ["_type", ""], ["_target", -1], ["_dcsTarget", ""]];
+                // DCS and Arma ground heights differ: put the hit on Arma's ground at the same map spot (keeping how high
+                // above the ground it went off), or a shallow shot meets the ground early or late and lands off to the side
+                _pos = [_pos select 0, _pos select 1, (getTerrainHeightASL _pos) + ((_agl max 0) min 5000)];
                 // the Arma munition for this DCS weapon, else one with the same size of explosion
                 private _ammo = rSync_wammo getOrDefault [_type, ""];
                 if (_ammo == "") then {_ammo = switch (true) do {
@@ -120,6 +123,14 @@ switch (_mode) do {
                 private _d = [[0, 0, -1], vectorNormalized _vel] select (vectorMagnitude _vel > 1);
                 private _aim = _pos;
                 private _t = rSync_byId getOrDefault [_target, objNull];
+                if (isNull _t && {_dcsTarget != ""} && {!isNil "rSync_units"}) then {
+                    // a DCS unit it hit: aim at the Arma copy of that unit
+                    private _tail = ":" + _dcsTarget;
+                    private _n = count _tail;
+                    {
+                        if (count _x > _n && {(_x select [count _x - _n]) == _tail}) exitWith {_t = _y select 0};
+                    } forEach rSync_units;
+                };
                 if (!isNull _t && {alive _t} && {(_t distance2D _pos) < 30}) then {
                     _aim = AGLToASL (_t modelToWorld (boundingCenter _t));
                 };
@@ -218,9 +229,9 @@ switch (_mode) do {
             if (isMultiplayer) then {publicVariable "rSync_wstate"};
         };
 
-        // ---- laser designators and IR pointers -> DCS (twice a second)
+        // ---- laser designators and IR pointers -> DCS (5 times a second, so a moving beam follows smoothly)
         if (time > rSync_nextScan) then {
-            rSync_nextScan = time + 0.5;
+            rSync_nextScan = time + 0.2;
             private _list = [];
             private _ace = isClass (configFile >> "CfgPatches" >> "ace_laser");
             {
@@ -232,7 +243,17 @@ switch (_mode) do {
                     _list pushBack [format ["L%1", netId _u], 0, eyePos _u, getPosASL _lt, _code,
                         (_v getVariable ["rSync_id", _u getVariable ["rSync_id", -1]])];
                 };
-                if (isPlayer _u && {_u isIRLaserOn (currentWeapon _u)}) then {
+                // IR pointers: Arma's own on the weapon in hand, or the WORM IZLID (a "pistol" that draws its own beam and keeps
+                // its on/off in a synced variable; Pulse is on 1 s, off 0.5 s, timed from when it was switched on)
+                private _irOn = isPlayer _u && {_u isIRLaserOn (currentWeapon _u)};
+                if (!_irOn && {isPlayer _u} && {currentWeapon _u == "WORM_IZLIDB"} && {_u getVariable ["WORM_IZLID_hasLaserOn", false]}) then {
+                    _irOn = true;
+                    if (currentWeaponMode _u == "Pulse") then {
+                        private _t0 = _u getVariable ["WORM_IZLID_laserStartTime", -1];
+                        if (_t0 >= 0 && {((([time, serverTime] select isMultiplayer) - _t0) mod 1.5) >= 1}) then {_irOn = false};
+                    };
+                };
+                if (_irOn) then {
                     private _from = eyePos _u;
                     private _to = _from vectorAdd ((_u weaponDirection (currentWeapon _u)) vectorMultiply 3000);
                     private _hit = lineIntersectsSurfaces [_from, _to, _u, vehicle _u, true, 1, "VIEW", "FIRE"];
@@ -249,6 +270,20 @@ switch (_mode) do {
                     _list pushBack [format ["L%1", netId _x], 0, getPosASL _x, getPosASL _lt, _code, _x getVariable ["rSync_id", -1]];
                 };
             } forEach allUnitsUAV;
+            // designators on crewed vehicles' turrets (gunners lasing from helicopters, IFVs and so on)
+            {
+                private _v = _x;
+                if !(_v in allUnitsUAV) then {
+                    {
+                        private _lt = laserTarget [_v, _x];
+                        if (!isNull _lt) then {
+                            private _code = [1688, _v getVariable ["ace_laser_code", 1111]] select _ace;
+                            _list pushBack [format ["L%1_%2", netId _v, _x joinString "_"], 0, getPosASL _v, getPosASL _lt, _code,
+                                _v getVariable ["rSync_id", -1]];
+                        };
+                    } forEach (allTurrets [_v, false]);
+                };
+            } forEach (vehicles select {alive _x && {(crew _x) findIf {isPlayer _x} > -1}});
             "rSync" callExtension ["send", [["lz", _list]]];
         };
 

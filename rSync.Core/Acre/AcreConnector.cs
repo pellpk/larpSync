@@ -30,6 +30,8 @@ public sealed class AcreSettings
     public bool UseCockpitRadios { get; set; } = true;
     /// <summary>Starting frequencies of radios 1-6 in MHz (30-512).</summary>
     public double[] FrequenciesMHz { get; set; } = { 60, 61, 62, 63, 64, 65 };
+    /// <summary>Play radio beeps: keying, unkeying, and someone starting and stopping on your radios.</summary>
+    public bool Beeps { get; set; } = true;
 }
 
 /// <summary>One of the pilot's six radios.</summary>
@@ -98,12 +100,16 @@ public sealed class AcreConnector : IAsyncDisposable
     private readonly bool[] _usable = Enumerable.Repeat(true, RadioCount).ToArray();
     private readonly string[] _names = Enumerable.Repeat("", RadioCount).ToArray();
     private string _unitId = "";
+    private string _grpcUnitId = "";
+    private int _lastFlares = -1, _lastChaff = -1;
+    private DateTime _nextGrpc = DateTime.MinValue;
 
     // TeamSpeak
     private int _myTsId = -1;
     private readonly ConcurrentDictionary<int, string> _tsClients = new();   // TS id -> netId (other ACRE players)
     private readonly ConcurrentDictionary<int, Speaker> _speakers = new();
     private readonly Dictionary<int, bool> _muted = new();
+    private readonly HashSet<int> _receivingBefore = new();   // radios (0-5) that had someone on them last time
 
     private sealed class Speaker
     {
@@ -192,6 +198,7 @@ public sealed class AcreConnector : IAsyncDisposable
         if (!_ts.Connected || _radioIds[i] == "" || _proxyNetId == "" || !_usable[i]) return false;
         if (_transmitting == radio) return true;
         _ts.Send("startRadioSpeaking", _radioIds[i]);
+        if (_transmitting == 0 && _s.Beeps) RadioBeeps.Play(_ts, RadioBeeps.Kind.TxStart, _ear[i], RadioVolume(i));
         _transmitting = radio;
         Publish();
         return true;
@@ -201,12 +208,17 @@ public sealed class AcreConnector : IAsyncDisposable
     public void StopTransmit()
     {
         if (_transmitting == 0) return;
+        int i = Index(_transmitting);
         _transmitting = 0;
         if (_ts.Connected) _ts.Send("stopRadioSpeaking");
+        if (_s.Beeps) RadioBeeps.Play(_ts, RadioBeeps.Kind.TxEnd, _ear[i], RadioVolume(i));
         Publish();
     }
 
     private static int Index(int radio) => Math.Clamp(radio, 1, RadioCount) - 1;
+
+    // a radio's volume as the pilot hears it: rSync's slider times the cockpit's own knob
+    private double RadioVolume(int i) => _volume[i] * (_cockpitActive ? _cockpitVolume[i] : 1);
 
     // ------------------------------------------------------------------ main loop
 
@@ -244,10 +256,20 @@ public sealed class AcreConnector : IAsyncDisposable
                 var hook = HookStatus.Read(_s.DcsSavedGames);
                 if (hook is { IsCurrent: true })
                 {
-                    if (_s.PilotName.Trim() == "" && hook.Name != "" && hook.Name != _pilot) { Say($"Pilot name is now {hook.Name}"); _pilot = hook.Name; }
+                    // in singleplayer the hook's name is the DCS profile name, not the aircraft's callsign: let DCS-gRPC answer
+                    if (_s.PilotName.Trim() == "" && hook.UnitId != "" && hook.Name != "" && hook.Name != _pilot) { Say($"Pilot name is now {hook.Name}"); _pilot = hook.Name; }
                     _unitId = hook.UnitId;
                 }
                 else _unitId = "";
+                // singleplayer has no multiplayer slot, so the hook can't say which unit we're in: ask DCS itself
+                if (_unitId == "" && now >= _nextGrpc)
+                {
+                    _nextGrpc = now.AddSeconds(10);
+                    var (gid, gname) = await PlayerFromDcsAsync(ct);
+                    _grpcUnitId = gid;
+                    if (_s.PilotName.Trim() == "" && gname != "" && gname != _pilot) { Say($"Pilot name is now {gname} (from DCS)"); _pilot = gname; }
+                }
+                if (_unitId == "") _unitId = _grpcUnitId;
                 if (_cockpitActive && _cockpit.Latest is { IsCurrent: false }) { CockpitStopped(); Say("Cockpit radios stopped (out of the aircraft?)"); }
                 TrySend("acre_join", _pilot, _unitId);
             }
@@ -284,6 +306,12 @@ public sealed class AcreConnector : IAsyncDisposable
                 var hook = HookStatus.Read(_s.DcsSavedGames);
                 if (hook is { IsCurrent: true }) { _pilot = hook.Name; _unitId = hook.UnitId; }
             }
+            if (_pilot == "" || _unitId == "")
+            {
+                var (gid, gname) = await PlayerFromDcsAsync(ct);
+                if (gid != "") { _grpcUnitId = gid; _unitId = gid; }
+                if (gname != "" && _s.PilotName.Trim() == "") _pilot = gname;
+            }
             if (_pilot == "") _pilot = await PilotNameFromDcsAsync(ct);
             if (_pilot == "")
             {
@@ -309,6 +337,23 @@ public sealed class AcreConnector : IAsyncDisposable
             _armaState = LinkState.Error;
             _armaDetail = $"No rSync on {_s.ArmaHost}:{_s.ArmaPort} ({e.Message})";
         }
+    }
+
+    /// <summary>The DCS unit id and callsign of the player's aircraft, asked over DCS-gRPC ("" when it can't tell).</summary>
+    private async Task<(string Id, string Name)> PlayerFromDcsAsync(CancellationToken ct)
+    {
+        try
+        {
+            using var dcs = new DcsLink();
+            await dcs.ConnectAsync(_s.DcsHost, _s.DcsPort, ct);
+            var json = await dcs.EvalAsync(
+                "local u = world.getPlayer() if not u then return '' end return tostring(u:getID()) .. '|' .. (u:getPlayerName() or '')", ct);
+            var text = JsonSerializer.Deserialize<string>(json) ?? "";
+            int bar = text.IndexOf('|');
+            if (bar < 1) return ("", "");
+            return (text[..bar], text[(bar + 1)..]);
+        }
+        catch { return ("", ""); }
     }
 
     private async Task<string> PilotNameFromDcsAsync(CancellationToken ct)
@@ -338,6 +383,8 @@ public sealed class AcreConnector : IAsyncDisposable
             _channelSent = "";
             lock (_muted) _muted.Clear();
             _ts.Send("setSoundSystemMasterOverride", 0);
+            _receivingBefore.Clear();
+            RadioBeeps.Load(_ts);                    // ACRE's radio beeps, handed to the plugin like Arma does
             _ts.Send("updateSelf", 0, 0, 0, 0, 1, 0, 0);
             Say("Connected to the ACRE TeamSpeak plugin");
         }
@@ -379,6 +426,16 @@ public sealed class AcreConnector : IAsyncDisposable
                 if (_arma.Connected) TrySend("acre_freq", i + 1, _freq[i]);
             }
         }
+        // countermeasures: when the count drops, the Arma copy of the jet drops them too
+        if (c.Flares >= 0 && c.Chaff >= 0)
+        {
+            int flares = _lastFlares > c.Flares ? _lastFlares - c.Flares : 0;
+            int chaff = _lastChaff > c.Chaff ? _lastChaff - c.Chaff : 0;
+            if ((flares > 0 || chaff > 0) && _arma.Connected) TrySend("acre_cm", flares, chaff);
+            _lastFlares = c.Flares;
+            _lastChaff = c.Chaff;
+        }
+
         // the aircraft's own mic switch transmits on the selected radio
         if (c.CockpitPtt)
         {
@@ -505,6 +562,25 @@ public sealed class AcreConnector : IAsyncDisposable
                 _ts.Send("updateSpeakingData", "m", tsId, 0);
             }
         }
+
+        // ACRE's clicks, per radio: someone came up on it, or went off it (not while you're talking on it yourself)
+        var receiving = new HashSet<int>();
+        foreach (var (tsId, sp) in _speakers)
+            if (audible.Contains(tsId))
+                foreach (var (radio, _) in sp.Heard) receiving.Add(Index(radio));
+        if (_s.Beeps)
+        {
+            foreach (int r in receiving)
+                if (!_receivingBefore.Contains(r)) RadioBeeps.Play(_ts, RadioBeeps.Kind.RxStart, _ear[r], RadioVolume(r));
+            foreach (int r in _receivingBefore)
+            {
+                bool talkingOnIt = _transmitting != 0 && Index(_transmitting) == r;
+                if (!receiving.Contains(r) && !talkingOnIt)
+                    RadioBeeps.Play(_ts, RadioBeeps.Kind.RxEnd, _ear[r], RadioVolume(r));
+            }
+        }
+        _receivingBefore.Clear();
+        _receivingBefore.UnionWith(receiving);
 
         // mute every other ACRE player in the channel (you're in a jet, not next to them)
         var changes = new List<object>();

@@ -19,8 +19,8 @@ public sealed class SyncSettings
     public string ArmaKey { get; set; } = "";
     /// <summary>Shown to the Arma server in its log.</summary>
     public string Name { get; set; } = Environment.MachineName;
-    /// <summary>DCS position updates per second for aircraft (ground units update once a second).</summary>
-    public int UpdatesPerSecond { get; set; } = 10;
+    /// <summary>DCS position updates per second for aircraft (ground units update 10 times a second).</summary>
+    public int UpdatesPerSecond { get; set; } = 30;
     /// <summary>How far outside the Arma map DCS aircraft are still sent (km).</summary>
     public double AirMarginKm { get; set; } = 60;
     /// <summary>Show Arma infantry in DCS (as static soldiers).</summary>
@@ -236,7 +236,9 @@ public sealed class SyncConnector : IAsyncDisposable
         {
             if (!_arma.Connected) throw new IOException("Arma connection closed");
             var started = DateTime.UtcNow;
-            bool ground = tick % hz == 0;
+            // ground units 10 times a second (or every update, if that's slower); markers, fog and time once a second
+            bool ground = tick % Math.Max(1, hz / 10) == 0;
+            bool everySecond = tick % hz == 0;
 
             // ---- DCS -> Arma
             var units = await _dcs.SnapAsync(airBox, groundBox, ground, ct);
@@ -252,7 +254,7 @@ public sealed class SyncConnector : IAsyncDisposable
                 var up = Bekaa.DcsVectorToArma(u.Up.X, u.Up.Y, u.Up.Z, u.Lat, u.Lon);
                 var vel = Bekaa.DcsVectorToArma(u.Velocity.X, u.Velocity.Y, u.Velocity.Z, u.Lat, u.Lon);
                 int side = u.Coalition switch { 2 => 1, 1 => 0, _ => 3 };
-                _arma.SendUnit(new DcsUnitForArma(u.Id, u.Type, side, new ArmaVec(x, y, u.Alt), dir, up, vel, u.Name, u.Agl, u.Life));
+                _arma.SendUnit(new DcsUnitForArma(u.Id, u.Type, side, new ArmaVec(x, y, u.Alt), dir, up, vel, u.Name, u.Agl, u.Life, u.Gear));
                 (u.Kind is "plane" or "heli" ? airNow : groundNow).Add(u.Id);
             }
             foreach (var id in airLast.Where(id => !airNow.Contains(id))) _arma.SendGone(id);
@@ -285,7 +287,7 @@ public sealed class SyncConnector : IAsyncDisposable
                           || i.Type.Contains("SMOKE", StringComparison.OrdinalIgnoreCase) || i.Type.Contains("SMK", StringComparison.OrdinalIgnoreCase);
                 WeaponType(i.Type);
                 _arma.SendImpact(i.Id, i.Category, i.ExplosiveKg, new ArmaVec(ix, iy, i.Alt), i.Agl,
-                    Bekaa.DcsVectorToArma(i.Velocity.X, i.Velocity.Y, i.Velocity.Z, i.Lat, i.Lon), wp, i.Type, i.HitArmaId);
+                    Bekaa.DcsVectorToArma(i.Velocity.X, i.Velocity.Y, i.Velocity.Z, i.Lat, i.Lon), wp, i.Type, i.HitArmaId, i.HitDcsId);
             }
             var guns = combat.Guns.Select(g => { var (cal, rps) = Gun(g.Gun); return (g.UnitId, cal, rps); }).ToList();
             if (guns.Count > 0 || gunsFiring) _arma.SendGuns(guns);
@@ -296,7 +298,7 @@ public sealed class SyncConnector : IAsyncDisposable
             await SendCombatToDcsAsync(ct);
 
             // ---- map markers both ways, fog, mission time (once a second)
-            if (ground) await WorldAsync(ct);
+            if (everySecond) await WorldAsync(ct);
 
             // ---- Arma -> DCS: every update something changed (moving vehicles 10 times a second, the rest once a second).
             // DCS only re-places the statics that actually moved.
@@ -475,7 +477,7 @@ public sealed class SyncConnector : IAsyncDisposable
             var pos = u.Velocity is { } v ? new ArmaVec(u.Pos.X + v.X * LeadSeconds, u.Pos.Y + v.Y * LeadSeconds, u.Pos.Z) : u.Pos;
             var (dx, dz) = Bekaa.ArmaToDcs(pos.X, pos.Y);
             double heading = Bekaa.ArmaDirToDcsHeading(u.Dir, u.Pos.X, u.Pos.Y) * Math.PI / 180;
-            yield return new DcsLua.Static("rSync_" + u.Id, type, coal, dx, dz, heading, u.Dead);
+            yield return new DcsLua.Static("rSync_" + u.Id, type, coal, dx, dz, heading, u.Dead, u.Damage);
         }
     }
 

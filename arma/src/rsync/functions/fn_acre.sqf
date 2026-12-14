@@ -17,6 +17,7 @@
                                                      id, so back-seaters work too, else by name)
         ["acre_freq", radio 1-6, MHz]
         ["acre_rx", "transmitting radio id", "speaker netId"]
+        ["acre_cm", flares dropped, chaff dropped]   (the pilot's jet just used countermeasures)
     Arma -> apps (every app gets every line; the app id says who it is for):
         ["acre_proxy", app, "proxy netId", [6 radio ids], found in DCS, "aircraft", [6 x MHz], "problem",
          ["TS channel name", "TS channel password", "server name"]]     (the app moves the pilot's TeamSpeak there)
@@ -117,8 +118,7 @@ switch (_mode) do {
                     _u allowDamage false;
                     _u setCaptive true;
                     _u disableAI "ALL";
-                    _u hideObjectGlobal true;
-                    _u enableSimulationGlobal false;
+                    _u hideObjectGlobal true;               // simulation stays on: without it players never get its position
                     removeBackpackGlobal _u;
                     _u addBackpackGlobal "B_Carryall_cbr";
                     _u setVariable ["rSync_proxy", true, true];
@@ -144,6 +144,14 @@ switch (_mode) do {
                 _f set [_slot, (_mhz max 30) min 512];
                 _p set ["freqs", _f];
                 ["tune", [_app, _slot]] call rSync_fnc_acre;
+            };
+            case "acre_cm": {
+                _a params ["", ["_flares", 0], ["_chaff", 0]];
+                private _p = rSync_acre getOrDefault [_app, createHashMap];
+                if !(_p getOrDefault ["found", false]) exitWith {};
+                private _veh = ((rSync_units getOrDefault [_p getOrDefault ["key", ""], []]) param [0, objNull]);
+                // Arma launchers don't tell flares from chaff: one burst per salvo of either
+                if (!isNull _veh) then {["cm", [_veh, ((_flares max _chaff) min 8)]] call rSync_fnc_units};
             };
             case "acre_rx": {
                 _a params ["", ["_tx", ""], ["_netId", ""]];
@@ -233,10 +241,19 @@ switch (_mode) do {
                 } forEach rSync_dcs;
             };
             if (_hit isNotEqualTo []) then {
-                _u setPosASL (_hit select 3);
+                // ride along with the Arma copy of the aircraft, so every PC has the radios where the jet is
+                private _veh = ((rSync_units getOrDefault [_hit select 0, []]) param [0, objNull]);
+                if (!isNull _veh && {alive _veh}) then {
+                    if (attachedTo _u != _veh) then {detach _u; _u attachTo [_veh, [0, 0, 0]]};
+                } else {
+                    if (!isNull attachedTo _u) then {detach _u};
+                    _u setPosASL (_hit select 3);
+                };
                 _p set ["found", true];
+                _p set ["key", _hit select 0];
                 _p set ["type", getText (configFile >> "CfgVehicles" >> (_hit select 1) >> "displayName")];
             } else {
+                if (!isNull attachedTo _u) then {detach _u};
                 if (_p getOrDefault ["found", false]) then {_u setPosASL [0, 0, -500]};
                 _p set ["found", false];
                 _p set ["type", ""];

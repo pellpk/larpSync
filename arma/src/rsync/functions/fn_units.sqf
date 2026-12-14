@@ -22,10 +22,43 @@ params ["_mode", ["_args", []]];
 switch (_mode) do {
 
     case "init": {
-        rSync_units = createHashMap;        // DCS key -> [object, group, gun, wreck, shown position]
+        rSync_units = createHashMap;        // DCS key -> [object, group, gun, wreck, shown position, shown dir, shown up]
         rSync_airFiring = createHashMap;    // DCS key -> true while its gun is firing (set by fn_combat)
         rSync_unitsAmmo = 0;
         addMissionEventHandler ["EachFrame", {["frame"] call rSync_fnc_units}];
+    };
+
+    // drop countermeasures from an aircraft's own launcher: [vehicle, how many]
+    case "cm": {
+        _args params ["_v", ["_n", 1]];
+        private _cm = _v getVariable "rSync_cm";
+        if (isNil "_cm") then {
+            _cm = [];
+            {
+                private _turret = _x;
+                {
+                    if ("CMFlareLauncher" in ([configFile >> "CfgWeapons" >> _x, true] call BIS_fnc_returnParents)) exitWith {
+                        private _modes = getArray (configFile >> "CfgWeapons" >> _x >> "modes");
+                        private _fm = _modes param [0, "this"];
+                        _cm = [_x, _turret, [_fm, _x] select (_fm == "this")];
+                    };
+                } forEach (_v weaponsTurret _turret);
+                if (_cm isNotEqualTo []) exitWith {};
+            } forEach ([[-1]] + allTurrets [_v, false]);
+            _v setVariable ["rSync_cm", _cm];
+        };
+        if (_cm isEqualTo []) exitWith {};
+        _cm params ["_weapon", "_turret", "_fm"];
+        private _u = [_v turretUnit _turret, driver _v] select (_turret isEqualTo [-1]);
+        if (isNull _u) exitWith {};
+        _v setVehicleAmmo 1;
+        [_u, _weapon, _fm, _n] spawn {
+            params ["_u", "_weapon", "_fm", "_n"];
+            for "_i" from 1 to _n do {
+                _u forceWeaponFire [_weapon, _fm];
+                sleep 0.15;
+            };
+        };
     };
 
     case "gun": {
@@ -56,7 +89,7 @@ switch (_mode) do {
 
         {
             private _key = _x;
-            _y params ["_k", "_cls", "_side", "_pos", "_dir", "_up", "_vel", "_name", "_t", ["_agl", 1000], ["_life", 1], ["_dead", false]];
+            _y params ["_k", "_cls", "_side", "_pos", "_dir", "_up", "_vel", "_name", "_t", ["_agl", 1000], ["_life", 1], ["_dead", false], ["_gear", -1]];
             private _e = rSync_units getOrDefault [_key, []];
             private _air = _cls isKindOf "Air";
             private _man = _cls isKindOf "CAManBase";
@@ -86,7 +119,10 @@ switch (_mode) do {
                     private _u = _x;
                     _u setVariable ["rSync_proxy", true, true];
                     if (_u != _o) then {_u allowDamage false};
-                    {_u disableAI _x} forEach ["MOVE", "PATH", "TARGET", "AUTOTARGET", "AUTOCOMBAT", "FSM", "ANIM"];
+                    {_u disableAI _x} forEach ["MOVE", "PATH", "TARGET", "AUTOTARGET", "AUTOCOMBAT", "FSM", "ANIM", "RADIOPROTOCOL"];
+                    _u setSpeaker "NoVoice";                  // no callouts or chat from copies of DCS units
+                    _u disableConversation true;
+                    _u setVariable ["BIS_noCoreConversations", true, true];
                 } forEach ([_o] + crew _o);
                 if (!_man) then {_o engineOn true};
                 _o setVariable ["rSync_air", _air];
@@ -141,7 +177,12 @@ switch (_mode) do {
             // ---- follow DCS: last known position carried along its velocity, eased so nothing jumps
             private _target = _pos vectorAdd (_vel vectorMultiply (((_now - _t) max 0) min 4));
             if (_air) then {
-                _shown = _target;                         // aircraft: exact (they're fast; easing would lag)
+                // aircraft: carried along their speed every frame, and any gap to where DCS says they are is closed
+                // over a few frames instead of in one jump each time an update arrives (10 a second)
+                _shown = _shown vectorAdd (_vel vectorMultiply _dtf);
+                _shown = if ((_shown distance _target) > 150) then {_target} else {
+                    _shown vectorAdd ((_target vectorDiff _shown) vectorMultiply ((_dtf * 8) min 1))
+                };
             } else {
                 _shown = _shown vectorAdd (_vel vectorMultiply _dtf);
                 _shown = if ((_shown distance _target) > 50) then {_target} else {
@@ -152,10 +193,34 @@ switch (_mode) do {
                 _shown = [_shown select 0, _shown select 1, (getTerrainHeightASL _shown) + (_agl max 0)];
             };
             _e set [4, _shown];
-            _o setPosASL _shown;
-            if (_man) then {_o setDir ((_dir select 0) atan2 (_dir select 1))} else {_o setVectorDirAndUp [_dir, _up]};
-            _o setVelocity _vel;
+            if (_man) then {
+                _o setPosASL _shown;
+                _o setDir ((_dir select 0) atan2 (_dir select 1));
+                _o setVelocity _vel;
+            } else {
+                // turn smoothly toward DCS's attitude rather than snapping to it on every update
+                private _k = (_dtf * 12) min 1;
+                private _sd = _e param [5, _dir];
+                private _su = _e param [6, _up];
+                _sd = vectorNormalized (_sd vectorAdd ((_dir vectorDiff _sd) vectorMultiply _k));
+                _su = vectorNormalized (_su vectorAdd ((_up vectorDiff _su) vectorMultiply _k));
+                if (_sd isEqualTo [0, 0, 0] || {_su isEqualTo [0, 0, 0]}) then {_sd = _dir; _su = _up};
+                _e set [5, _sd];
+                _e set [6, _su];
+                // one movement step the engine (and every player's PC) treats as normal motion, not a teleport
+                _o setVelocityTransformation [_shown, _shown, _vel, _vel, _sd, _sd, _su, _su, 1];
+            };
             if (_refill && {!_man}) then {_o setVehicleAmmo 1};
+
+            // ---- landing gear follows DCS (asked again every few seconds, in case the AI pilot moved it)
+            if (_air && {_gear >= 0} && {!isNull driver _o}) then {
+                private _down = _gear > 0.5;
+                if (_down isNotEqualTo (_o getVariable ["rSync_gearDown", !_down]) || {time > (_o getVariable ["rSync_gearAt", 0])}) then {
+                    _o setVariable ["rSync_gearDown", _down];
+                    _o setVariable ["rSync_gearAt", time + 4];
+                    (driver _o) action [["LandGearUp", "LandGear"] select _down, _o];
+                };
+            };
 
             // ---- gun: the aircraft's own gun, fired the way a player's trigger does
             if (_key in rSync_airFiring && {_gun isNotEqualTo []}) then {

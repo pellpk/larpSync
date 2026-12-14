@@ -26,7 +26,16 @@ sleep 1;                                                    // let the mission's
 private _port = floor (missionNamespace getVariable ["rSync_port", 50150]);
 private _bind = ["127.0.0.1", "0.0.0.0"] select (missionNamespace getVariable ["rSync_remote", false]);
 private _key = missionNamespace getVariable ["rSync_key", ""];
-private _r = "rSync" callExtension ["start", [_port, _bind, _key]];
+// The DLL stays loaded until the server process quits, so a #restart after changing the settings would keep the
+// old port/address/key. uiNamespace lives as long as the process too: it remembers what the DLL was started with.
+private _want = [_port, _bind, _key];
+private _had = uiNamespace getVariable ["rSync_started", []];
+if (_had isNotEqualTo [] && {_had isNotEqualTo _want}) then {
+    "rSync" callExtension ["stop", []];
+    diag_log "rSync: settings changed since the extension started, restarting it";
+};
+private _r = "rSync" callExtension ["start", _want];
+if (((_r select 0) find "listening") == 0) then {uiNamespace setVariable ["rSync_started", _want]};
 diag_log format ["rSync: extension says %1", _r];
 if ((_r select 0) isEqualTo "") exitWith {
     diag_log "rSync: the rSync_x64.dll extension did not load (missing, blocked by BattlEye, or not allowed by the server)";
@@ -37,7 +46,7 @@ if (_bind == "0.0.0.0" && {_key == ""}) then {
 
 private _now = {[time, serverTime] select isMultiplayer};
 private _acre = getText (configFile >> "CfgPatches" >> "acre_main" >> "versionStr");
-rSync_dcs = createHashMap;                                // "app:id" -> [key, class, side, pos, dir, up, vel, name, t, agl, health, dead]
+rSync_dcs = createHashMap;                                // "app:id" -> [key, class, side, pos, dir, up, vel, name, t, agl, health, dead, gear]
 rSync_state = [0, []];
 rSync_types = createHashMap;                              // DCS type -> [kind, classes, keywords, stand-ins]
 rSync_resolved = createHashMap;                           // "DCS type|side" -> Arma class
@@ -144,10 +153,10 @@ while {true} do {
         if (_a isEqualTo []) then {continue};
         switch (_a select 0) do {
             case "u": {
-                _a params ["", "_id", "_type", "_side", "_pos", "_dir", "_up", "_vel", ["_name", ""], ["_agl", 1000], ["_life", 1]];
+                _a params ["", "_id", "_type", "_side", "_pos", "_dir", "_up", "_vel", ["_name", ""], ["_agl", 1000], ["_life", 1], ["_gear", -1]];
                 private _k = format ["%1:%2", _app, _id];
                 if ((rSync_dcs getOrDefault [_k, []]) param [11, false]) then {continue};     // already a wreck
-                rSync_dcs set [_k, [_k, [_type, _side] call _resolve, _side, _pos, _dir, _up, _vel, _name, call _now, _agl, _life, false]];
+                rSync_dcs set [_k, [_k, [_type, _side] call _resolve, _side, _pos, _dir, _up, _vel, _name, call _now, _agl, _life, false, _gear]];
             };
             case "type": {
                 _a params ["", "_type", ["_kind", "plane"], ["_exact", []], ["_keys", []], ["_stand", []]];
@@ -169,7 +178,8 @@ while {true} do {
             case "bye": {[_app] call _forget; ["bye", [_app]] call rSync_fnc_acre; diag_log format ["rSync: app %1 left", _app]};
             case "acre_join";
             case "acre_freq";
-            case "acre_rx": {["msg", [_app, _a]] call rSync_fnc_acre};
+            case "acre_rx";
+            case "acre_cm": {["msg", [_app, _a]] call rSync_fnc_acre};
             case "join": {
                 rSync_clsSent = createHashMap;            // the new app needs every class described again
                 "rSync" callExtension ["send", [["hello", "rSync 0.3.0", worldName, missionName, call _now, _acre]]];
@@ -231,7 +241,7 @@ while {true} do {
             _v setVariable ["rSync_side", _side];
             // down (unconscious, ACE or vanilla revive): DCS shows him lying like a casualty until he's up again
             private _down = _v == _x && {lifeState _x == "INCAPACITATED" || {_x getVariable ["ACE_isUnconscious", false]}};
-            "rSync" callExtension ["send", [["a", _id, _kind, _side, getPosASL _v, getDir _v, _cls, name _x, isPlayer _x, _down, velocity _v]]];
+            "rSync" callExtension ["send", [["a", _id, _kind, _side, getPosASL _v, getDir _v, _cls, name _x, isPlayer _x, _down, velocity _v, (round ((damage _v) * 100)) / 100]]];
             if !(_kind in ["man", "plane", "heli", "boat", "static"]) then {_movers pushBack [_v, _id, _kind, _side, _cls]};
             if (_kind == "man") then {_walkers pushBack [_v, _id, _kind, _side, _cls]};
             _sent = _sent + 1;
@@ -257,7 +267,7 @@ while {true} do {
             };
             private _side = (getNumber (configOf _x >> "side")) max 0 min 3;
             _x setVariable ["rSync_side", _side];
-            "rSync" callExtension ["send", [["a", _id, _kind, _side, getPosASL _x, getDir _x, _cls, "", false, false, velocity _x]]];
+            "rSync" callExtension ["send", [["a", _id, _kind, _side, getPosASL _x, getDir _x, _cls, "", false, false, velocity _x, (round ((damage _x) * 100)) / 100]]];
             _sent = _sent + 1;
         } forEach vehicles;
         rSync_movers = _movers;

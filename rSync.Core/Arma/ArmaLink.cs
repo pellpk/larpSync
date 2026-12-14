@@ -14,7 +14,7 @@ namespace rSync.Core.Arma;
 /// <param name="Dead">A destroyed vehicle (sent for a few minutes so DCS can show the wreck).</param>
 /// <param name="Velocity">m/s in Arma's frame (null if Arma didn't send it).</param>
 public sealed record ArmaUnit(int Id, string Kind, int Side, ArmaVec Pos, double Dir, string Type, string Name, bool IsPlayer,
-    bool Dead = false, ArmaVec? Velocity = null);
+    bool Dead = false, ArmaVec? Velocity = null, double Damage = 0);
 
 /// <summary>An explosion in Arma worth copying into DCS. Power in kg (DCS explosion size).</summary>
 public sealed record ArmaBoom(ArmaVec Pos, double Agl, double Power);
@@ -29,7 +29,7 @@ public sealed record ArmaSpot(string Key, int Kind, ArmaVec Origin, ArmaVec Poin
 /// <param name="Agl">Height above DCS ground in metres; under 15 m Arma puts it on Arma's own ground.</param>
 /// <param name="Life">0..1 health left (Arma shows damage smoke/fire).</param>
 public sealed record DcsUnitForArma(string Id, string DcsType, int Side, ArmaVec Pos, ArmaVec Dir, ArmaVec Up,
-    ArmaVec Velocity, string Name, double Agl, double Life = 1);
+    ArmaVec Velocity, string Name, double Agl, double Life = 1, double Gear = -1);
 
 /// <summary>A player-placed Arma map marker (incl. cTab/BCE markers) for DCS.</summary>
 /// <param name="Side">Arma side that can see it (0 east, 1 west, 2 independent, 3 civilian), -1 everyone.</param>
@@ -156,7 +156,8 @@ public sealed class ArmaLink : IAsyncDisposable
                     case "a" or "af" when a.Length >= 9 && a[4] is object?[] p && p.Length >= 3:
                         var unit = new ArmaUnit(ToInt(a[1]), a[2] as string ?? "", ToInt(a[3]),
                             new ArmaVec(ToD(p[0]), ToD(p[1]), ToD(p[2])), ToD(a[5]), a[6] as string ?? "", a[7] as string ?? "", a[8] is true,
-                            a.Length > 9 && a[9] is true, a.Length > 10 && a[10] is object?[] { Length: >= 3 } v ? Vec(v) : null);
+                            a.Length > 9 && a[9] is true, a.Length > 10 && a[10] is object?[] { Length: >= 3 } v ? Vec(v) : null,
+                            a.Length > 11 ? ToD(a[11]) : 0);
                         if ((string)a[0]! == "a") UnitReceived?.Invoke(unit); else FastUnitReceived?.Invoke(unit);
                         break;
                     case "boom" when a.Length >= 4 && a[1] is object?[] bp:
@@ -223,7 +224,7 @@ public sealed class ArmaLink : IAsyncDisposable
     /// <summary>Tells Arma where a DCS unit is now. Send each unit 5-10 times a second for smooth movement.</summary>
     public void SendUnit(DcsUnitForArma u) =>
         Send("u", u.Id, u.DcsType, u.Side, u.Pos.ToArray(), u.Dir.ToArray(), u.Up.ToArray(), u.Velocity.ToArray(), u.Name, Math.Round(u.Agl, 2),
-            Math.Round(u.Life, 2));
+            Math.Round(u.Life, 2), Math.Round(u.Gear, 2));
 
     /// <summary>All DCS weapons in flight right now (send every update; Arma drops the ones that are missing).</summary>
     public void SendWeapons(IEnumerable<DcsWeaponForArma> list) =>
@@ -236,8 +237,9 @@ public sealed class ArmaLink : IAsyncDisposable
     /// <summary>A DCS weapon hit here: Arma fires its own copy of the weapon into the same spot along the same path
     /// (at <paramref name="armaTarget"/>, the rSync id of the Arma unit DCS hit, if any; -1 none).</summary>
     public void SendImpact(string id, int category, double explosiveKg, ArmaVec pos, double agl, ArmaVec velocity, bool smoke,
-        string type = "", int armaTarget = -1) =>
-        Send("wx", id, category, Math.Round(explosiveKg, 2), pos.ToArray(), Math.Round(agl, 1), velocity.ToArray(), smoke, type, armaTarget);
+        string type = "", int armaTarget = -1, string dcsTarget = "") =>
+        Send("wx", id, category, Math.Round(explosiveKg, 2), pos.ToArray(), Math.Round(agl, 1), velocity.ToArray(), smoke, type, armaTarget,
+            dcsTarget);
 
     /// <summary>The DCS aircraft firing their guns right now: (unit id, calibre mm, rounds per second).</summary>
     public void SendGuns(IEnumerable<(string UnitId, int Calibre, int Rps)> guns) =>

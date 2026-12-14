@@ -13,18 +13,19 @@ namespace rSync.Core.Dcs;
 /// <param name="Agl">Metres above DCS ground.</param>
 /// <param name="Forward">DCS frame vectors: x north, y up, z east.</param>
 /// <param name="Life">0..1, how much health it has left.</param>
+/// <param name="Gear">Planes: landing gear 1 down .. 0 up, -1 unknown.</param>
 public sealed record DcsUnit(string Id, string Type, int Coalition, string Kind, double Lat, double Lon, double Alt, double Agl,
     (double X, double Y, double Z) Forward, (double X, double Y, double Z) Up, (double X, double Y, double Z) Velocity, string Name,
-    double Life = 1);
+    double Life = 1, double Gear = -1);
 
 /// <summary>A DCS weapon in flight. Category: 1 missile, 2 rocket, 3 bomb.</summary>
 public sealed record DcsWeapon(string Id, string Type, int Category, double Lat, double Lon, double Alt,
     (double X, double Y, double Z) Velocity, (double X, double Y, double Z) Forward);
 
 /// <summary>Where a DCS weapon hit. ExplosiveKg from its warhead (0 if DCS doesn't say).</summary>
-/// HitArmaId: the rSync id of the Arma unit whose DCS copy it hit (-1 none).
+/// HitArmaId: the rSync id of the Arma unit whose DCS copy it hit (-1 none). HitDcsId: the DCS unit it hit ("" none).
 public sealed record DcsImpact(string Id, string Type, int Category, double ExplosiveKg, double Lat, double Lon, double Alt,
-    double Agl, (double X, double Y, double Z) Velocity, int HitArmaId = -1);
+    double Agl, (double X, double Y, double Z) Velocity, int HitArmaId = -1, string HitDcsId = "");
 
 /// <summary>An F10 map mark a DCS player placed. Coalition: -1 all, 0 neutral, 1 red, 2 blue.</summary>
 public sealed record DcsMark(int Id, int Coalition, string Text, double Lat, double Lon, string Author);
@@ -90,7 +91,7 @@ public sealed class DcsLink : IDisposable
             double D(int i) => u[i].ValueKind == JsonValueKind.Number ? u[i].GetDouble() : 0;
             list.Add(new DcsUnit(u[0].GetString() ?? "", u[1].GetString() ?? "", (int)D(2), u[3].GetString() ?? "car",
                 D(4), D(5), D(6), D(7), (D(8), D(9), D(10)), (D(11), D(12), D(13)), (D(14), D(15), D(16)), u[17].GetString() ?? "",
-                u.GetArrayLength() > 18 ? D(18) : 1));
+                u.GetArrayLength() > 18 ? D(18) : 1, u.GetArrayLength() > 19 ? D(19) : -1));
         }
         return list;
     }
@@ -114,7 +115,8 @@ public sealed class DcsLink : IDisposable
         foreach (var w in Items(root[1]))
             if (w.ValueKind == JsonValueKind.Array && w.GetArrayLength() >= 11)
                 r.Impacts.Add(new DcsImpact(S(w, 0), S(w, 1), (int)D(w, 2), D(w, 3), D(w, 4), D(w, 5), D(w, 6), D(w, 7),
-                    (D(w, 8), D(w, 9), D(w, 10)), int.TryParse(S(w, 11), out int hit) ? hit : -1));
+                    (D(w, 8), D(w, 9), D(w, 10)), int.TryParse(S(w, 11), out int hit) ? hit : -1,
+                    w.GetArrayLength() > 12 ? S(w, 12) : ""));
         foreach (var g in Items(root[2]))
             if (g.ValueKind == JsonValueKind.Array && g.GetArrayLength() >= 2) r.Guns.Add((S(g, 0), S(g, 1)));
         foreach (var d in Items(root[3])) r.Dead.Add(d.ValueKind == JsonValueKind.String ? d.GetString() ?? "" : d.ToString());
@@ -170,11 +172,30 @@ public sealed class DcsLink : IDisposable
         _custom = null;
     }
 
+    /// <summary>
+    /// DCS updates put back their own Scripts\MissionScripting.lua, which drops the line that starts DCS-gRPC.
+    /// The installer writes down where DCS is installed (dcs-install.txt next to rSync.exe), so check it.
+    /// </summary>
+    public static string MissionScriptingHint()
+    {
+        try
+        {
+            string note = Path.Combine(AppContext.BaseDirectory, "dcs-install.txt");
+            if (!File.Exists(note)) return "";
+            string dir = File.ReadAllText(note).Trim();
+            string file = Path.Combine(dir, "Scripts", "MissionScripting.lua");
+            if (!File.Exists(file)) return "";
+            if (File.ReadAllText(file).Contains("grpc-mission.lua")) return "";
+            return " " + file + " no longer starts DCS-gRPC (DCS updates reset that file). Run the rSync installer again to put the line back.";
+        }
+        catch { return ""; }
+    }
+
     /// <summary>A short human explanation for a gRPC failure.</summary>
     public static string Explain(Exception e, string host, int port) => e switch
     {
         RpcException { StatusCode: StatusCode.Unavailable } =>
-            $"DCS-gRPC not reachable at {host}:{port}. Is DCS running a mission with DCS-gRPC installed?",
+            $"DCS-gRPC not reachable at {host}:{port}. Is DCS running a mission with DCS-gRPC installed?" + MissionScriptingHint(),
         RpcException { StatusCode: StatusCode.DeadlineExceeded } =>
             "DCS did not answer in time (paused, loading, or still in the menus?)",
         RpcException r when r.Status.Detail.Contains("eval", StringComparison.OrdinalIgnoreCase) =>

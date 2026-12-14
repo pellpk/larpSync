@@ -30,4 +30,9 @@
     <None Include="Mapping\weapons.json" Link="weapons.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
+  <!-- ACRE2's radio sounds (ACRE2Team, GPLv3), handed to the ACRE TeamSpeak plugin -->
+  <ItemGroup>
+    <EmbeddedResource Include="Acre\Sounds\*.b64" />
+  </ItemGroup>
+
 </Project>

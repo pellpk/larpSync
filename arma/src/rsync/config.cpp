@@ -14,7 +14,7 @@ class CfgFunctions {
         tag = "rSync";
         class main {
             file = "\rsync\functions";
-            class settings { preInit = 1; };
+            class settings {};
             class init { postInit = 1; };
             class server {};
             class client {};
@@ -25,6 +25,13 @@ class CfgFunctions {
             class units {};
             class world {};
         };
+    };
+};
+
+// CBA only shows settings that are added from its own pre-init hook
+class Extended_PreInit_EventHandlers {
+    class rSync {
+        init = "call rSync_fnc_settings";
     };
 };
 

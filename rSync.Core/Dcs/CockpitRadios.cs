@@ -25,8 +25,10 @@ public sealed record CockpitRadio(int Number, string Name, double FrequencyMHz, 
 /// <param name="Selected">The radio the cockpit's radio switch / SRS's selection points at (1-10).</param>
 /// <param name="Ptt">The aircraft's own mic switch is pressed (only on aircraft where <paramref name="CockpitPtt"/>).</param>
 /// <param name="CockpitPtt">This aircraft has a mic switch SRS can read.</param>
+/// <param name="Flares">Flares left (-1 unknown).</param>
+/// <param name="Chaff">Chaff left (-1 unknown).</param>
 public sealed record CockpitInfo(string UnitName, string Aircraft, int Seat, int Selected, bool Ptt, bool CockpitPtt,
-    IReadOnlyList<CockpitRadio> Radios, DateTime Received)
+    IReadOnlyList<CockpitRadio> Radios, DateTime Received, int Flares = -1, int Chaff = -1)
 {
     /// <summary>Heard from DCS in the last 3 seconds and you're in an aircraft.</summary>
     public bool IsCurrent => DateTime.UtcNow - Received < TimeSpan.FromSeconds(3) && Aircraft != "";
@@ -103,9 +105,15 @@ public sealed class CockpitRadios : IDisposable
                               && cap.TryGetProperty("dcsPtt", out var d) && d.ValueKind == JsonValueKind.True;
             var unit = Str(r, "unit");
             if (Str(r, "name") == "Unknown") unit = "";   // SRS's export says "Unknown" when you're not in an aircraft
+            int flares = -1, chaff = -1;
+            if (r.TryGetProperty("rsyncCm", out var cm) && cm.ValueKind == JsonValueKind.Object)
+            {
+                flares = (int)Num(cm, "flare", -1);
+                chaff = (int)Num(cm, "chaff", -1);
+            }
             return new CockpitInfo(Str(r, "name"), unit, (int)Num(r, "seat"), (int)Num(r, "selected"),
                 r.TryGetProperty("ptt", out var p) && p.ValueKind == JsonValueKind.True, cockpitPtt,
-                radios, DateTime.UtcNow);
+                radios, DateTime.UtcNow, flares, chaff);
         }
         catch { return null; }
     }
