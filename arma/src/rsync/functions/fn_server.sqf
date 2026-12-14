@@ -173,7 +173,8 @@ while {true} do {
             case "wx";
             case "guns";
             case "dead": {["msg", [_app, _a]] call rSync_fnc_combat};
-            case "dmk": {["msg", [_app, _a]] call rSync_fnc_world};
+            case "dmk";
+            case "ds": {["msg", [_app, _a]] call rSync_fnc_world};
             case "clear": {[_app] call _forget};
             case "bye": {[_app] call _forget; ["bye", [_app]] call rSync_fnc_acre; diag_log format ["rSync: app %1 left", _app]};
             case "acre_join";

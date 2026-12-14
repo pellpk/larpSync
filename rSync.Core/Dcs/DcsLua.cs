@@ -416,6 +416,45 @@ function A.marks(list)
 end
 
 -- ---- F10 marks players placed: { {id, coalition, text, lat, lon, author}, ... } (not the ones rSync made)
+-- DCS's own static objects (mission and spawned, not rSync's): { name, type, lat, lon, alt, fwd x, fwd z, dead }
+function A.dstatics(minx, maxx, minz, maxz)
+  local out = {}
+  for _, side in ipairs({ 0, 1, 2 }) do
+    local ok, list = pcall(coalition.getStaticObjects, side)
+    if ok and type(list) == "table" then
+      for _, o in ipairs(list) do
+        pcall(function()
+          local name = o:getName()
+          if name and name:sub(1, 6) ~= "rSync_" then
+            local p = o:getPosition()
+            if p.p.x >= minx and p.p.x <= maxx and p.p.z >= minz and p.p.z <= maxz then
+              local lat, lon = coord.LOtoLL(p.p)
+              local dead = not o:isExist() or (o:getLife() or 1) <= 0
+              out[#out + 1] = { name, o:getTypeName(), lat, lon, p.p.y, p.x.x, p.x.z, dead }
+            end
+          end
+        end)
+      end
+    end
+  end
+  return out
+end
+
+-- an Arma player destroyed the Arma copy of a DCS static: leave a wreck in DCS too
+function A.killStatic(name)
+  local o = StaticObject.getByName(name)
+  if not o then return 0 end
+  local ok = pcall(function()
+    local p = o:getPosition()
+    local c, t = o:getCountry(), o:getTypeName()
+    local h = math.atan2(p.x.z, p.x.x)
+    if h < 0 then h = h + 2 * math.pi end
+    coalition.addStaticObject(c, { name = name, type = t, x = p.p.x, y = p.p.z, heading = h, dead = true })
+  end)
+  if not ok then pcall(function() trigger.action.explosion(o:getPoint(), 30) end) end
+  return 1
+end
+
 function A.panels()
   local out = {}
   local ok, list = pcall(world.getMarkPanels)
@@ -527,6 +566,14 @@ return "ok"
 
     /// <summary>F10 marks placed by players: {id, coalition, text, lat, lon, author}.</summary>
     public const string Panels = "if not rSync or not rSync.panels then return \"noinit\" end return rSync.panels()";
+
+    /// <summary>DCS's own statics inside a DCS box.</summary>
+    public static string DcsStatics(double minX, double maxX, double minZ, double maxZ) =>
+        $"if not rSync or not rSync.dstatics then return \"noinit\" end return rSync.dstatics({N(minX)},{N(maxX)},{N(minZ)},{N(maxZ)})";
+
+    /// <summary>Leaves a wreck of a DCS static.</summary>
+    public static string KillStatic(string name) =>
+        "if not rSync or not rSync.killStatic then return 0 end return rSync.killStatic(" + Str(name) + ")";
 
     /// <summary>Sets DCS fog: visibility in metres (0 = no fog) and thickness in metres.</summary>
     public static string Fog(double visibility, double thickness) =>

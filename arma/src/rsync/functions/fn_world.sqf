@@ -25,6 +25,10 @@ switch (_mode) do {
         rSync_mkLast = [];
         rSync_envNext = 0;
         rSync_dmarks = [];
+        rSync_objNext = 0;
+        rSync_objLast = [];
+        rSync_objId = 0;
+        rSync_dstatics = createHashMap;       // DCS static name -> Arma object standing in for it
     };
 
     case "msg": {
@@ -33,9 +37,57 @@ switch (_mode) do {
             rSync_dmarks = _a select 1;
             if (isMultiplayer) then {publicVariable "rSync_dmarks"};
         };
+        // DCS's own statics (FARPs, tents, HESCO...): [[name, Arma class, [x, y], dir, dead], ...], the whole list each time
+        if ((_a select 0) == "ds") then {
+            private _seen = [];
+            {
+                _x params ["_name", "_cls", "_xy", "_dir", "_dead"];
+                _seen pushBack _name;
+                private _o = rSync_dstatics getOrDefault [_name, objNull];
+                if (!isNull _o && {typeOf _o != _cls || {(_o distance2D _xy) > 2}}) then {deleteVehicle _o; _o = objNull};
+                if (isNull _o) then {
+                    if (!isClass (configFile >> "CfgVehicles" >> _cls)) then {continue};
+                    _o = createVehicle [_cls, [_xy select 0, _xy select 1, 0], [], 0, "CAN_COLLIDE"];
+                    _o setDir _dir;
+                    _o setPosATL [_xy select 0, _xy select 1, 0];
+                    _o setVectorUp surfaceNormal (getPosATL _o);
+                    _o setVariable ["rSync_dstatic", _name, true];
+                    // destroyed in Arma: tell DCS to leave a wreck there too
+                    _o addEventHandler ["Killed", {
+                        params ["_o"];
+                        if !(_o getVariable ["rSync_dcsDead", false]) then {
+                            "rSync" callExtension ["send", [["sk", _o getVariable ["rSync_dstatic", ""]]]];
+                        };
+                    }];
+                    rSync_dstatics set [_name, _o];
+                };
+                if (_dead && {alive _o}) then {_o setVariable ["rSync_dcsDead", true]; _o setDamage 1};
+            } forEach (_a select 1);
+            {
+                if !(_x in _seen) then {deleteVehicle _y; rSync_dstatics deleteAt _x};
+            } forEach +rSync_dstatics;
+        };
     };
 
     case "tick": {
+        // ---- objects placed in Zeus or Eden (walls, HESCO, tents, containers...) -> DCS statics, every 5 seconds
+        if (time > rSync_objNext) then {
+            rSync_objNext = time + 5;
+            private _list = [];
+            {
+                if (count _list >= 400) exitWith {};
+                if (isNil {_x getVariable "rSync_dstatic"} && {!(_x isKindOf "AllVehicles")}) then {
+                    private _id = _x getVariable "rSync_oid";
+                    if (isNil "_id") then {rSync_objId = rSync_objId + 1; _id = rSync_objId; _x setVariable ["rSync_oid", _id]};
+                    _list pushBack [_id, typeOf _x, getPosASL _x, round getDir _x, alive _x];
+                };
+            } forEach (allMissionObjects "Static");
+            if !(_list isEqualTo rSync_objLast) then {
+                rSync_objLast = _list;
+                "rSync" callExtension ["send", [["os", _list]]];
+            };
+        };
+
         // ---- player map markers -> DCS
         if (time > rSync_mkNext) then {
             rSync_mkNext = time + 2;

@@ -1,4 +1,6 @@
 using System.Collections.Concurrent;
+using System.Globalization;
+using System.Text.Json;
 using rSync.Core.Arma;
 using rSync.Core.Dcs;
 using rSync.Core.Geo;
@@ -58,6 +60,12 @@ public sealed class SyncConnector : IAsyncDisposable
 {
     private readonly SyncSettings _s;
     private readonly TypeMap _map;
+    // static objects both ways: Arma's (Zeus/Eden placed) as DCS statics, DCS's own as Arma objects
+    private readonly StaticMap _staticMap = StaticMap.Load();
+    private volatile List<(int Id, string Class, ArmaVec Pos, double Dir, bool Dead)> _armaObjs = new();
+    private readonly ConcurrentQueue<string> _staticKills = new();
+    private string _dstaticsSent = "";
+    private int _worldTick;
     private CancellationTokenSource? _cts;
     private Task? _task;
 
@@ -98,6 +106,7 @@ public sealed class SyncConnector : IAsyncDisposable
         _map = TypeMap.Load(settings.TypeMapPath);
         _weapons = WeaponMap.Load(settings.TypeMapPath is { } tm ? Path.Combine(Path.GetDirectoryName(tm) ?? "", "weapons.json") : null);
         _arma.UnitKilled += id => _kills.Enqueue(id);
+        _arma.LineReceived += OnArmaObjects;
         _arma.ClassReceived += c => { _classes[c.Class] = c; _map.ClearCache(c.Class); };
         _arma.UnitReceived += u => _incoming.Enqueue(u);
         _arma.FastUnitReceived += u =>
@@ -228,6 +237,7 @@ public sealed class SyncConnector : IAsyncDisposable
         long tick = 0;
         // a new DCS connection is usually a new mission: draw the markers and set the fog again
         _markers = _markersLast;
+        _dstaticsSent = "";
         _fogSent = (-1, -1);
         _dcsMarksSent = "";
         _patchedLoad = 0;
@@ -306,7 +316,7 @@ public sealed class SyncConnector : IAsyncDisposable
             if (_armaDirty)
             {
                 _armaDirty = false;
-                toDcs = await _dcs.SetStaticsAsync(ToStatics(_armaNow.Values.ToList()), ct);
+                toDcs = await _dcs.SetStaticsAsync(ToStatics(_armaNow.Values.ToList()).Concat(ObjectStatics()).ToList(), ct);
             }
 
             int toArma = airLast.Count + groundLast.Count;
@@ -367,8 +377,63 @@ public sealed class SyncConnector : IAsyncDisposable
 
     private int Coalition(int armaSide) => armaSide switch { 0 => 1, 1 => 2, 2 => _s.IndependentCoalition, _ => 0 };
 
+    // "os": Arma's placed objects, every few seconds; "sk": an Arma player destroyed the copy of a DCS static
+    private void OnArmaObjects(object?[] a)
+    {
+        if (a.Length < 2 || a[0] is not string tag) return;
+        if (tag == "sk" && a[1] is string name) { _staticKills.Enqueue(name); return; }
+        if (tag != "os" || a[1] is not object?[] list) return;
+        var now = new List<(int, string, ArmaVec, double, bool)>();
+        foreach (var e in list)
+        {
+            if (e is not object?[] { Length: >= 5 } o || o[2] is not object?[] { Length: >= 3 } p) continue;
+            double D(object? v) => v is double d ? d : v is IConvertible c ? Convert.ToDouble(c, CultureInfo.InvariantCulture) : 0;
+            now.Add(((int)D(o[0]), o[1] as string ?? "", new ArmaVec(D(p[0]), D(p[1]), D(p[2])), D(o[3]), o[4] is false));
+        }
+        _armaObjs = now;
+        _armaDirty = true;
+    }
+
+    // Arma's placed objects as DCS statics (neutral: walls and tents have no side)
+    private IEnumerable<DcsLua.Static> ObjectStatics()
+    {
+        foreach (var (id, cls, pos, dir, dead) in _armaObjs)
+        {
+            if (!Bekaa.OnMap(pos.X, pos.Y)) continue;
+            string type = _staticMap.ToDcs(cls);
+            if (type == "") continue;
+            var (dx, dz) = Bekaa.ArmaToDcs(pos.X, pos.Y);
+            double heading = Bekaa.ArmaDirToDcsHeading(dir, pos.X, pos.Y) * Math.PI / 180;
+            yield return new DcsLua.Static("rSync_o" + id, type, 0, dx, dz, heading, dead);
+        }
+    }
+
+    // DCS's own statics (FARPs, tents, HESCO...) -> Arma, every 5 seconds, only when something changed
+    private async Task DcsStaticsToArmaAsync(CancellationToken ct)
+    {
+        while (_staticKills.TryDequeue(out var name)) await _dcs.KillStaticAsync(name, ct);
+        if (++_worldTick % 5 != 0) return;
+        var list = new List<object?[]>();
+        foreach (var s in await _dcs.DcsStaticsAsync(Bekaa.DcsBox(200), ct))
+        {
+            string cls = _staticMap.ToArma(s.Type);
+            if (cls == "") continue;
+            var (x, y) = Bekaa.ToArma(s.Lat, s.Lon);
+            if (!Bekaa.OnMap(x, y)) continue;
+            var f = Bekaa.DcsVectorToArma(s.FwdX, 0, s.FwdZ, s.Lat, s.Lon);
+            double dir = (Math.Atan2(f.X, f.Y) * 180 / Math.PI + 360) % 360;
+            list.Add(new object?[] { s.Name, cls, new[] { Math.Round(x, 1), Math.Round(y, 1) }, Math.Round(dir), s.Dead });
+        }
+        string sig = JsonSerializer.Serialize(list);
+        if (sig == _dstaticsSent) return;
+        _dstaticsSent = sig;
+        _arma.Send("ds", list.ToArray());
+    }
+
     private async Task WorldAsync(CancellationToken ct)
     {
+        await DcsStaticsToArmaAsync(ct);
+
         // Arma player markers (and cTab/BCE ones) -> F10 map
         var markers = Interlocked.Exchange(ref _markers, null);
         if (markers != null) await _dcs.SetMarksAsync(markers.Select(ToMarkDraw).OfType<DcsLua.MarkDraw>().ToList(), ct);

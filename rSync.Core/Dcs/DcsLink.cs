@@ -14,6 +14,9 @@ namespace rSync.Core.Dcs;
 /// <param name="Forward">DCS frame vectors: x north, y up, z east.</param>
 /// <param name="Life">0..1, how much health it has left.</param>
 /// <param name="Gear">Planes: landing gear 1 down .. 0 up, -1 unknown.</param>
+/// <summary>One of DCS's own static objects. FwdX/FwdZ: which way it faces (DCS x north, z east).</summary>
+public sealed record DcsStatic(string Name, string Type, double Lat, double Lon, double Alt, double FwdX, double FwdZ, bool Dead);
+
 public sealed record DcsUnit(string Id, string Type, int Coalition, string Kind, double Lat, double Lon, double Alt, double Agl,
     (double X, double Y, double Z) Forward, (double X, double Y, double Z) Up, (double X, double Y, double Z) Velocity, string Name,
     double Life = 1, double Gear = -1);
@@ -133,6 +136,26 @@ public sealed class DcsLink : IDisposable
     public Task SetMarksAsync(IEnumerable<DcsLua.MarkDraw> marks, CancellationToken ct = default) => CallAsync(DcsLua.Marks(marks), ct);
 
     /// <summary>F10 marks players placed in DCS.</summary>
+    /// <summary>DCS's own static objects inside a DCS box (not the ones rSync placed).</summary>
+    public async Task<List<DcsStatic>> DcsStaticsAsync((double MinX, double MaxX, double MinZ, double MaxZ) box, CancellationToken ct = default)
+    {
+        string json = await CallAsync(DcsLua.DcsStatics(box.MinX, box.MaxX, box.MinZ, box.MaxZ), ct);
+        var r = new List<DcsStatic>();
+        using var doc = JsonDocument.Parse(json);
+        if (doc.RootElement.ValueKind != JsonValueKind.Array) return r;
+        foreach (var m in doc.RootElement.EnumerateArray())
+        {
+            if (m.ValueKind != JsonValueKind.Array || m.GetArrayLength() < 8) continue;
+            double D(int i) => m[i].ValueKind == JsonValueKind.Number ? m[i].GetDouble() : 0;
+            string S(int i) => m[i].ValueKind == JsonValueKind.String ? m[i].GetString() ?? "" : "";
+            r.Add(new DcsStatic(S(0), S(1), D(2), D(3), D(4), D(5), D(6), m[7].ValueKind == JsonValueKind.True));
+        }
+        return r;
+    }
+
+    /// <summary>Leaves a wreck of a DCS static (destroyed in Arma).</summary>
+    public Task KillStaticAsync(string name, CancellationToken ct = default) => CallAsync(DcsLua.KillStatic(name), ct);
+
     public async Task<List<DcsMark>> MarkPanelsAsync(CancellationToken ct = default)
     {
         string json = await CallAsync(DcsLua.Panels, ct);
