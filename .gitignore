@@ -484,6 +484,7 @@ $RECYCLE.BIN/
 *.swp
 
 installer/publish/
+installer/publish-server/
 installer/payload/
 installer/Output/
 /arma/@rSync.7z
