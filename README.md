@@ -30,6 +30,9 @@ this mod pretty much merges the two games xD
 - IR lasers, sparkle, flare, chaff and smoke sync
 - Units show on maps (like cTab)
 
+#### FYI: this mod turns on DCS-gRPC's Lua eval. Unless you know what you're doing, keep your host on the default (127.0.0.1)!
+#### Please don't be stupid!!! make sure your key is long and dont share it publically! I am not responsible if your server gets griefed!
+
 ## Install
 Download @ [Releases](../../releases), Check out [INSTALL.md](INSTALL.md) for DCS, Arma server and Arma player setup.
 Needs [This Mod on all clients and the server.](https://steamcommunity.com/sharedfiles/filedetails/?id=3855590370)
