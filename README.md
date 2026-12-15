@@ -31,7 +31,7 @@ this mod pretty much merges the two games xD
 - Units show on maps (like cTab)
 
 #### FYI: this mod turns on DCS-gRPC's Lua eval. Unless you know what you're doing, keep your host on the default (127.0.0.1)!
-#### Please don't be stupid!!! make sure your key is long and dont share it publically! I am not responsible if your server gets griefed!
+#### Please don't be stupid!!! make sure your key is long and dont share it publicly! I am not responsible if your server gets griefed!
 
 ## Install
 Download @ [Releases](../../releases), Check out [INSTALL.md](INSTALL.md) for DCS, Arma server and Arma player setup.
