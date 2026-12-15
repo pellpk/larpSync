@@ -50,7 +50,8 @@ function A.snap(ax0, ax1, az0, az1, gx0, gx1, gz0, gz1, ground)
       if cat < 2 or ground then
         for _, g in ipairs(coalition.getGroups(side, cat) or {}) do
           for _, u in ipairs(g:getUnits() or {}) do
-            if u:isExist() and u:isActive() then
+            -- (not rSync's own driving copies of Arma's vehicles)
+            if u:isExist() and u:isActive() and string.sub(u:getName() or "", 1, 6) ~= "rSync_" then
               local p = u:getPosition()
               local x, z = p.p.x, p.p.z
               local inside
@@ -64,9 +65,11 @@ function A.snap(ax0, ax1, az0, az1, gx0, gx1, gz0, gz1, ground)
                 pcall(function() life = math.max(0, u:getLife()) / math.max(1, u:getLife0()) end)
                 local gear = -1
                 if cat == 0 then pcall(function() gear = u:getDrawArgumentValue(0) end) end   -- nose gear: 1 down, 0 up
+                local ab = 0                                    -- afterburner flame, right/left engine: 0 off .. 1 full
+                if cat == 0 then pcall(function() ab = math.max(u:getDrawArgumentValue(28) or 0, u:getDrawArgumentValue(29) or 0) end) end
                 A.byId[tostring(u:getID())] = u
                 out[#out + 1] = { tostring(u:getID()), u:getTypeName(), side, kindOf(u, cat), lat, lon, p.p.y, agl,
-                  p.x.x, p.x.y, p.x.z, p.y.x, p.y.y, p.y.z, v.x, v.y, v.z, u:getPlayerName() or u:getName() or "", life, gear }
+                  p.x.x, p.x.y, p.x.z, p.y.x, p.y.y, p.y.z, v.x, v.y, v.z, u:getPlayerName() or u:getName() or "", life, gear, ab }
               end
             end
           end
@@ -98,10 +101,11 @@ end
 -- they moved or died, anything not in the list is removed. Returns { placed this time, shown }.
 -- an Arma vehicle that's damaged but still alive: smoke over its DCS copy, fire too when it's badly hurt
 -- (wrecks already burn on their own in DCS)
-function A.damage(name, cur, dmg)
+function A.damage(name, cur, dmg, tol)
+  tol = tol or 5
   local want = 0
   if dmg >= 0.75 then want = 2 elseif dmg >= 0.4 then want = 1 end
-  if (cur.smoke or 0) == want and (want == 0 or (math.abs(cur.sx - cur.x) < 5 and math.abs(cur.sz - cur.z) < 5)) then return end
+  if (cur.smoke or 0) == want and (want == 0 or (math.abs(cur.sx - cur.x) < tol and math.abs(cur.sz - cur.z) < tol)) then return end
   if cur.smoke and cur.smoke > 0 then pcall(trigger.action.effectSmokeStop, name .. "_smoke") end
   cur.smoke = want
   if want > 0 then
@@ -116,49 +120,178 @@ end
 function A.remove(name, cur)
   A.dropSpotsOn(name)
   if cur and cur.smoke and cur.smoke > 0 then pcall(trigger.action.effectSmokeStop, name .. "_smoke") end
-  local gone = false
-  for _, o in ipairs({ cur and cur.obj, StaticObject.getByName(name) }) do
-    if o then pcall(function() if o:isExist() then o:destroy() end gone = true end) end
-  end
+  local gone = A.unplace(name, cur)
   if not gone then env.info("rSync: couldn't find " .. name .. " to remove it") end
   A.live[name] = nil
+end
+
+-- destroy whatever is in DCS under this name: the static or driving vehicle rSync placed
+function A.unplace(name, cur)
+  local gone = false
+  for _, o in ipairs({ cur and cur.obj, StaticObject.getByName(name), Group.getByName(name) }) do
+    if o then pcall(function() if o:isExist() then o:destroy() end gone = true end) end
+  end
+  return gone
+end
+
+-- DCS destroyed the copy of an Arma unit. Arma gets told (by rSync id) so it can apply "DCS wins" if one of
+-- DCS's weapons went off next to the real unit there too.
+A.ak = A.ak or {}
+function A.markKilled(name, cur)
+  cur.killed = timer.getTime()
+  if string.match(name, "^rSync_%d+$") then A.ak[#A.ak + 1] = string.sub(name, 7) end
+end
+
+-- laser spots hang on the copy of whoever is lasing. When that copy is replaced, take its spots down and put
+-- them straight back on the new one in the same go, so a seeker following the code doesn't lose it.
+function A.takeSpots(name)
+  local out = {}
+  for key, cur in pairs(A.spotList) do
+    if cur.host == name then
+      out[#out + 1] = { key = key, kind = cur.kind, code = cur.code, pt = cur.pt }
+      A.dropSpot(key)
+    end
+  end
+  return out
+end
+
+function A.putSpots(list, name, o)
+  if not o then return end
+  for _, s in ipairs(list) do
+    if s.pt then
+      local spot
+      pcall(function()
+        if s.kind == 0 then spot = Spot.createLaser(o, { x = 0, y = 2, z = 0 }, s.pt, s.code)
+        else spot = Spot.createInfraRed(o, { x = 0, y = 2, z = 0 }, s.pt) end
+      end)
+      if spot then A.spotList[s.key] = { spot = spot, kind = s.kind, code = s.code, host = name, pt = s.pt } end
+    end
+  end
+end
+
+-- Arma's ground vehicles go in as real DCS vehicles that drive themselves (DCS's own AI, guns held), so they move
+-- smoothly and a targeting pod's point track stays on them. If DCS won't make one of a type, it's a static instead.
+A.noDrive = A.noDrive or {}
+local function vehOptions(g)
+  pcall(function()
+    local c = g:getController()
+    c:setOption(AI.Option.Ground.id.ROE, AI.Option.Ground.val.ROE.WEAPON_HOLD)
+    c:setOption(AI.Option.Ground.id.ALARM_STATE, AI.Option.Ground.val.ALARM_STATE.GREEN)
+    if AI.Option.Ground.id.DISPERSE_ON_ATTACK then c:setOption(AI.Option.Ground.id.DISPERSE_ON_ATTACK, 0) end
+  end)
+end
+
+local function addVehicle(c, name, typ, x, z, h)
+  local g
+  pcall(function()
+    g = coalition.addGroup(c, Group.Category.GROUND, {
+      name = name, task = "Ground Nothing",
+      units = { { name = name, type = typ, x = x, y = z, heading = h, skill = "Average", playerCanDrive = false } },
+      route = { points = { { x = x, y = z, type = "Turning Point", action = "Off Road", speed = 0 } } } })
+  end)
+  local u
+  if g then pcall(function() u = g:getUnit(1) end) end
+  if not u then
+    if g then pcall(function() g:destroy() end) end
+    return nil
+  end
+  vehOptions(g)
+  timer.scheduleFunction(function() if g:isExist() then vehOptions(g) end end, nil, timer.getTime() + 1)
+  return u
+end
+
+-- drive a copy to where Arma has it: aim 2 s ahead along Arma's velocity at the speed that gets it there in
+-- 2 s, so it keeps pace without overshooting. New orders twice a second at most.
+local function drive(cur, x, z, vx, vz)
+  local now = timer.getTime()
+  if cur.next and now < cur.next then return end
+  local ok, p = pcall(function() return cur.obj:getPoint() end)
+  if not ok or not p then return end
+  local moving = vx * vx + vz * vz > 0.25
+  local tx, tz = x, z
+  if moving then tx, tz = x + vx * 2, z + vz * 2 end
+  local dx, dz = tx - p.x, tz - p.z
+  local dist = math.sqrt(dx * dx + dz * dz)
+  if not moving and dist < 4 then return end           -- parked where Arma has it
+  cur.next = now + 0.5
+  local spd = math.min(40, math.max(1, dist / 2))
+  pcall(function()
+    cur.obj:getGroup():getController():setTask({ id = "Mission", params = { route = { points = {
+      { x = p.x, y = p.z, type = "Turning Point", action = "Off Road", speed = spd },
+      { x = tx, y = tz, type = "Turning Point", action = "Off Road", speed = spd } } } } })
+  end)
 end
 
 function A.statics(list)
   local seen, placed, shown = {}, 0, 0
   for _, s in ipairs(list) do
     local name, typ, coal, x, z, h, dead, dmg = s[1], s[2], s[3], s[4], s[5], s[6], s[7] == true, s[8] or 0
+    local vx, vz = s[10] or 0, s[11] or 0
+    local veh = s[9] == true and not dead and not A.noDrive[typ]
     seen[name] = true
     local old = A.live[name]
-    -- DCS doesn't always send a "dead" event for statics (run over by a taxiing jet, say), so look too
+    -- DCS doesn't always send a "dead" event (run over by a taxiing jet, say), so look too
     if old and not old.dead and not old.killed and old.obj then
-      local ok, alive = pcall(function() return old.obj:isExist() and old.obj:getLife() > 0 end)
-      if ok and not alive then old.killed = timer.getTime() end
+      local ok, alive = pcall(function()
+        if not old.obj:isExist() then return false end
+        if old.veh then return old.obj:getLife() >= 1 end
+        return old.obj:getLife() > 0
+      end)
+      if ok and not alive then A.markKilled(name, old) end
     end
     -- also put back a copy DCS destroyed while the unit is still alive in Arma (Arma owns it), after a few
     -- seconds so Arma has time to report it dead if the same weapon killed it there too
     local revive = old and old.killed and not dead and timer.getTime() - old.killed > 4
-    if not old or revive or old.t ~= typ or old.dead ~= dead or math.abs(old.x - x) > 1 or math.abs(old.z - z) > 1 or math.abs(old.h - h) > 0.05 then
+    local changed
+    if veh then
+      -- a driving copy is only put back if it's gone, changed, or got stuck far from where Arma has it
+      local far = false
+      if old and old.veh and not old.killed then
+        local ok, p = pcall(function() return old.obj:getPoint() end)
+        if ok and p then
+          local ex, ez = p.x - x, p.z - z
+          far = math.sqrt(ex * ex + ez * ez) > math.max(50, math.sqrt(vx * vx + vz * vz) * 5)
+        else far = true end
+      end
+      changed = not old or revive or far or not old.veh or old.t ~= typ or old.coal ~= coal
+    else
+      changed = not old or revive or old.veh or old.t ~= typ or old.dead ~= dead or math.abs(old.x - x) > 1
+        or math.abs(old.z - z) > 1 or math.abs(old.h - h) > 0.05
+    end
+    if (old and old.killed and not revive and not dead) then changed = false end
+    if changed then
       local c = countryFor(coal)
       if c then
-        A.dropSpotsOn(name)
-        -- a copy DCS killed stays behind as a wreck under its own handle: clear it first, or every time it's put
-        -- back another dead copy piles up on the spot
-        if old and old.killed and not dead then
-          for _, o in ipairs({ old.obj, StaticObject.getByName(name) }) do
-            if o then pcall(function() o:destroy() end) end
+        local spots = A.takeSpots(name)
+        -- clear what's there first (a copy DCS killed stays behind as a wreck under its own handle, and a static
+        -- can't take over a vehicle's name), or dead copies pile up on the spot
+        if old then A.unplace(name, old) end
+        local obj
+        if veh then
+          obj = addVehicle(c, name, typ, x, z, h)
+          if not obj then
+            A.noDrive[typ] = true
+            veh = false
+            env.info("rSync: DCS won't make a driving " .. typ .. ", showing it as a static")
           end
         end
-        local obj
-        pcall(function() obj = coalition.addStaticObject(c, { name = name, type = typ, x = x, y = z, heading = h, dead = dead }) end)
-        A.live[name] = { t = typ, x = x, z = z, h = h, dead = dead, obj = obj,
+        if not obj then
+          pcall(function() obj = coalition.addStaticObject(c, { name = name, type = typ, x = x, y = z, heading = h, dead = dead }) end)
+        end
+        A.live[name] = { t = typ, x = x, z = z, h = h, dead = dead, obj = obj, veh = veh, coal = coal,
           smoke = old and old.smoke, sx = old and old.sx, sz = old and old.sz }
+        A.putSpots(spots, name, obj)
         placed = placed + 1
       end
     end
-    if A.live[name] then
+    local cur = A.live[name]
+    if cur then
+      if cur.veh and not cur.killed then
+        cur.x, cur.z = x, z
+        drive(cur, x, z, vx, vz)
+      end
       shown = shown + 1
-      A.damage(name, A.live[name], dead and 0 or dmg)
+      A.damage(name, cur, dead and 0 or dmg, cur.veh and 40 or 5)
     end
   end
   for name, cur in pairs(A.live) do
@@ -209,14 +342,17 @@ function A.onEvent(e)
     local found = false
     for _, r in pairs(A.weapons) do if mark(r) then found = true break end end
     if not found then for _, r in ipairs(A.imps) do if mark(r) then break end end end
-  elseif e.id == ev.S_EVENT_DEAD and e.initiator and not isUnit(e.initiator) then
+  elseif (e.id == ev.S_EVENT_DEAD or e.id == ev.S_EVENT_UNIT_LOST or e.id == ev.S_EVENT_CRASH) and e.initiator then
     local ok, name = pcall(function() return e.initiator:getName() end)
-    if ok and name and A.live[name] and not A.live[name].dead then A.live[name].killed = timer.getTime() end
-  elseif (e.id == ev.S_EVENT_DEAD or e.id == ev.S_EVENT_UNIT_LOST or e.id == ev.S_EVENT_CRASH)
-      and e.initiator and isUnit(e.initiator) then
-    local id = tostring(e.initiator:getID())
-    A.dead[#A.dead + 1] = id
-    A.guns[id] = nil
+    local cur = ok and type(name) == "string" and A.live[name]
+    if cur then
+      -- a copy of an Arma unit (static or driving vehicle)
+      if not cur.dead and not cur.killed then A.markKilled(name, cur) end
+    elseif isUnit(e.initiator) then
+      local id = tostring(e.initiator:getID())
+      A.dead[#A.dead + 1] = id
+      A.guns[id] = nil
+    end
   end
 end
 
@@ -255,10 +391,11 @@ if not A.trackOn then
   timer.scheduleFunction(function(_, t) pcall(A.track) return t + 0.02 end, nil, timer.getTime() + 0.02)
 end
 
--- { weapons in flight, impacts since last call, guns firing, units that died }
+-- { weapons in flight, impacts since last call, guns firing, units that died, Arma units whose copy DCS destroyed }
 function A.wsnap()
-  local fly, imp, guns, dead = {}, {}, {}, A.dead
+  local fly, imp, guns, dead, ak = {}, {}, {}, A.dead, A.ak
   A.dead = {}
+  A.ak = {}
   for id, r in pairs(A.weapons) do
     if r.w:isExist() then
       local p = r.w:getPosition()
@@ -275,7 +412,7 @@ function A.wsnap()
   end
   A.imps = {}
   for uid, name in pairs(A.guns) do guns[#guns + 1] = { uid, name } end
-  return { fly, imp, guns, dead }
+  return { fly, imp, guns, dead, ak }
 end
 
 -- ---- combat: Arma -> DCS
@@ -324,6 +461,7 @@ function A.spots(list)
     seen[key] = true
     local cur = A.spotList[key]
     if cur and cur.kind == kind then
+      cur.pt = pt
       pcall(function()
         cur.spot:setPoint(pt)
         if kind == 0 and cur.code ~= code then cur.spot:setCode(code) cur.code = code end
@@ -332,10 +470,10 @@ function A.spots(list)
       if cur then A.dropSpot(key) end
       -- hang it on the static of whoever is lasing, else on any static rSync placed
       local host, o = src, nil
-      if A.live[src] then o = StaticObject.getByName(src) end
+      if A.live[src] and not A.live[src].killed then o = A.live[src].obj end
       if not o then
         for name, l in pairs(A.live) do
-          if not l.dead then o = StaticObject.getByName(name) if o then host = name break end end
+          if not l.dead and not l.killed and l.obj then o = l.obj host = name break end
         end
       end
       if o then
@@ -344,7 +482,7 @@ function A.spots(list)
           if kind == 0 then spot = Spot.createLaser(o, { x = 0, y = 2, z = 0 }, pt, code)
           else spot = Spot.createInfraRed(o, { x = 0, y = 2, z = 0 }, pt) end
         end)
-        if spot then A.spotList[key] = { spot = spot, kind = kind, code = code, host = host } end
+        if spot then A.spotList[key] = { spot = spot, kind = kind, code = code, host = host, pt = pt } end
       end
     end
   end
@@ -497,8 +635,11 @@ return "ok"
     /// <param name="Z">DCS z (east).</param>
     /// <param name="HeadingRad">DCS map heading in radians.</param>
     /// <param name="Damage">0..1 how damaged the Arma unit is (DCS shows smoke, then fire).</param>
+    /// <param name="Drive">A ground vehicle: shown as a DCS vehicle that drives itself after the Arma one.</param>
+    /// <param name="Vx">DCS velocity north, m/s (for Drive).</param>
+    /// <param name="Vz">DCS velocity east, m/s (for Drive).</param>
     public sealed record Static(string Name, string Type, int Coalition, double X, double Z, double HeadingRad, bool Dead = false,
-        double Damage = 0);
+        double Damage = 0, bool Drive = false, double Vx = 0, double Vz = 0);
 
     /// <summary>Places/moves/removes the statics so DCS shows exactly this list.</summary>
     public static string Statics(IEnumerable<Static> list)
@@ -510,7 +651,8 @@ return "ok"
             if (!first) sb.Append(',');
             sb.Append('{').Append(Str(s.Name)).Append(',').Append(Str(s.Type)).Append(',').Append(s.Coalition)
               .Append(',').Append(N(s.X)).Append(',').Append(N(s.Z)).Append(',').Append(N(s.HeadingRad))
-              .Append(',').Append(s.Dead ? "true" : "false").Append(',').Append(N(s.Damage)).Append('}');
+              .Append(',').Append(s.Dead ? "true" : "false").Append(',').Append(N(s.Damage))
+              .Append(',').Append(s.Drive ? "true" : "false").Append(',').Append(N(s.Vx)).Append(',').Append(N(s.Vz)).Append('}');
             first = false;
         }
         return sb.Append("})").ToString();

@@ -243,15 +243,25 @@ switch (_mode) do {
             if (_hit isNotEqualTo []) then {
                 // ride along with the Arma copy of the aircraft, so every PC has the radios where the jet is
                 private _veh = ((rSync_units getOrDefault [_hit select 0, []]) param [0, objNull]);
+                private _type = getText (configFile >> "CfgVehicles" >> (_hit select 1) >> "displayName");
+                private _pilot = _p getOrDefault ["name", ""];
                 if (!isNull _veh && {alive _veh}) then {
                     if (attachedTo _u != _veh) then {detach _u; _u attachTo [_veh, [0, 0, 0]]};
+                    // the jet goes by the name the pilot set in rSync (cTab, group name), not DCS's "New callsign"
+                    if (_pilot != "" && {(_veh getVariable ["cTab_groupId", ""]) != _pilot}) then {
+                        _veh setVariable ["cTab_groupId", _pilot, true];
+                        (group _veh) setGroupIdGlobal [_pilot];
+                    };
                 } else {
                     if (!isNull attachedTo _u) then {detach _u};
                     _u setPosASL (_hit select 3);
                 };
+                if !(_p getOrDefault ["found", false]) then {
+                    [format ["%1 joined in %2", _pilot, _type]] remoteExec ["systemChat", 0];
+                };
                 _p set ["found", true];
                 _p set ["key", _hit select 0];
-                _p set ["type", getText (configFile >> "CfgVehicles" >> (_hit select 1) >> "displayName")];
+                _p set ["type", _type];
             } else {
                 if (!isNull attachedTo _u) then {detach _u};
                 if (_p getOrDefault ["found", false]) then {_u setPosASL [0, 0, -500]};

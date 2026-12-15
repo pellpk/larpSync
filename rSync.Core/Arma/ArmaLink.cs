@@ -29,7 +29,7 @@ public sealed record ArmaSpot(string Key, int Kind, ArmaVec Origin, ArmaVec Poin
 /// <param name="Agl">Height above DCS ground in metres; under 15 m Arma puts it on Arma's own ground.</param>
 /// <param name="Life">0..1 health left (Arma shows damage smoke/fire).</param>
 public sealed record DcsUnitForArma(string Id, string DcsType, int Side, ArmaVec Pos, ArmaVec Dir, ArmaVec Up,
-    ArmaVec Velocity, string Name, double Agl, double Life = 1, double Gear = -1);
+    ArmaVec Velocity, string Name, double Agl, double Life = 1, double Gear = -1, double Afterburner = 0);
 
 /// <summary>A player-placed Arma map marker (incl. cTab/BCE markers) for DCS.</summary>
 /// <param name="Side">Arma side that can see it (0 east, 1 west, 2 independent, 3 civilian), -1 everyone.</param>
@@ -224,7 +224,7 @@ public sealed class ArmaLink : IAsyncDisposable
     /// <summary>Tells Arma where a DCS unit is now. Send each unit 5-10 times a second for smooth movement.</summary>
     public void SendUnit(DcsUnitForArma u) =>
         Send("u", u.Id, u.DcsType, u.Side, u.Pos.ToArray(), u.Dir.ToArray(), u.Up.ToArray(), u.Velocity.ToArray(), u.Name, Math.Round(u.Agl, 2),
-            Math.Round(u.Life, 2), Math.Round(u.Gear, 2));
+            Math.Round(u.Life, 2), Math.Round(u.Gear, 2), Math.Round(u.Afterburner, 2));
 
     /// <summary>All DCS weapons in flight right now (send every update; Arma drops the ones that are missing).</summary>
     public void SendWeapons(IEnumerable<DcsWeaponForArma> list) =>

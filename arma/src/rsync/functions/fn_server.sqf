@@ -6,13 +6,14 @@
         ["join"] / ["bye"]                         added by the extension when an app connects / leaves
         ["hello", "role", "name", "version"]
         ["type", "DCS type", "kind", [Arma classes], [keywords], [stand-ins]]     once per DCS type
-        ["u", "id", "DCS type", side, [x,y,zASL], [dir], [up], [velocity], "name", height above ground, health 0..1]
+        ["u", "id", "DCS type", side, [x,y,zASL], [dir], [up], [velocity], "name", height above ground, health 0..1,
+            landing gear 1 down .. 0 up (-1 unknown), afterburner 0..1]
         ["gone", "id"]
         ["clear"]
         ["acre_join", ...] / ["acre_freq", ...] / ["acre_rx", ...]     pilot radio, see fn_acre.sqf
-        ["wl", ...] / ["wx", ...] / ["guns", ...] / ["dead", ...]        weapons and damage, see fn_combat.sqf
+        ["wl", ...] / ["wx", ...] / ["guns", ...] / ["dead", ...] / ["dk", ...]   weapons and damage, see fn_combat.sqf
     Arma -> apps:
-        ["hello", "rSync 0.3.0", worldName, missionName, time, "ACRE version"]
+        ["hello", "rSync <mod version>", worldName, missionName, time, "ACRE version"]
         ["cls", "class", "display name", "kind", [parent classes]]       once per class (again when an app joins)
         ["a", id, "man|car|apc|tank|heli|plane|boat|static", side, [x,y,zASL], dir, "class", "name", isPlayer, dead]
         ["tick", time, units sent]
@@ -46,7 +47,9 @@ if (_bind == "0.0.0.0" && {_key == ""}) then {
 
 private _now = {[time, serverTime] select isMultiplayer};
 private _acre = getText (configFile >> "CfgPatches" >> "acre_main" >> "versionStr");
-rSync_dcs = createHashMap;                                // "app:id" -> [key, class, side, pos, dir, up, vel, name, t, agl, health, dead, gear]
+private _hello = "rSync " + getText (configFile >> "CfgPatches" >> "rSync" >> "versionStr");
+diag_log format ["rSync: this is %1", _hello];
+rSync_dcs = createHashMap;                                // "app:id" -> [key, class, side, pos, dir, up, vel, name, t, agl, health, dead, gear, afterburner]
 rSync_state = [0, []];
 rSync_types = createHashMap;                              // DCS type -> [kind, classes, keywords, stand-ins]
 rSync_resolved = createHashMap;                           // "DCS type|side" -> Arma class
@@ -153,10 +156,10 @@ while {true} do {
         if (_a isEqualTo []) then {continue};
         switch (_a select 0) do {
             case "u": {
-                _a params ["", "_id", "_type", "_side", "_pos", "_dir", "_up", "_vel", ["_name", ""], ["_agl", 1000], ["_life", 1], ["_gear", -1]];
+                _a params ["", "_id", "_type", "_side", "_pos", "_dir", "_up", "_vel", ["_name", ""], ["_agl", 1000], ["_life", 1], ["_gear", -1], ["_ab", 0]];
                 private _k = format ["%1:%2", _app, _id];
                 if ((rSync_dcs getOrDefault [_k, []]) param [11, false]) then {continue};     // already a wreck
-                rSync_dcs set [_k, [_k, [_type, _side] call _resolve, _side, _pos, _dir, _up, _vel, _name, call _now, _agl, _life, false, _gear]];
+                rSync_dcs set [_k, [_k, [_type, _side] call _resolve, _side, _pos, _dir, _up, _vel, _name, call _now, _agl, _life, false, _gear, _ab]];
             };
             case "type": {
                 _a params ["", "_type", ["_kind", "plane"], ["_exact", []], ["_keys", []], ["_stand", []]];
@@ -172,6 +175,7 @@ while {true} do {
             case "wl";
             case "wx";
             case "guns";
+            case "dk";
             case "dead": {["msg", [_app, _a]] call rSync_fnc_combat};
             case "dmk";
             case "ds": {["msg", [_app, _a]] call rSync_fnc_world};
@@ -183,7 +187,7 @@ while {true} do {
             case "acre_cm": {["msg", [_app, _a]] call rSync_fnc_acre};
             case "join": {
                 rSync_clsSent = createHashMap;            // the new app needs every class described again
-                "rSync" callExtension ["send", [["hello", "rSync 0.3.0", worldName, missionName, call _now, _acre]]];
+                "rSync" callExtension ["send", [["hello", _hello, worldName, missionName, call _now, _acre]]];
                 diag_log format ["rSync: app %1 connected", _app];
             };
             case "hello": {diag_log format ["rSync: app %1 is %2", _app, _a]};

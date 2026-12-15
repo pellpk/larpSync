@@ -17,6 +17,9 @@
             penetration, damage and explosion apply. Aimed at the Arma unit DCS hit (target id), if any.
         ["guns", [["DCS unit id", calibre mm, rounds per second], ...]]  DCS aircraft firing their guns now
         ["dead", "DCS unit id"]                                         a DCS unit died
+        ["dk", "rSync id"]                                              DCS destroyed its copy of this Arma unit. "DCS wins":
+            if a DCS bomb/missile/rocket went off close to it here, or a DCS aircraft's gun run passed over it, it dies here
+            too (DCS hit it and Arma's copy of the weapon didn't finish it). If nothing of DCS's came near it, nothing happens.
     Arma -> apps:
         ["boom", [x, y, z ASL], height above ground, power kg]          an Arma explosion
         ["hitd", "DCS unit id", power kg]                               hits on a DCS aircraft
@@ -58,6 +61,10 @@ switch (_mode) do {
             rSync_nextHits = 0;
             rSync_nextScan = 0;
             rSync_nextSmoke = 0;
+            rSync_lzSent = false;
+            rSync_dcsBlasts = [];                 // [time, pos ASL, radius m] of DCS weapons that went off here (last 30 s)
+            rSync_strafe = [];                    // [time, pos ASL, forward] of DCS aircraft firing their gun (last 10 s)
+            rSync_strafeAt = 0;
             "rSync_report" addPublicVariableEventHandler {["report", _this select 1] call rSync_fnc_combat};
         };
     };
@@ -134,6 +141,9 @@ switch (_mode) do {
                 if (!isNull _t && {alive _t} && {(_t distance2D _pos) < 30}) then {
                     _aim = AGLToASL (_t modelToWorld (boundingCenter _t));
                 };
+                // remembered for "DCS wins" (see "dk"): how far this blast could plausibly have killed something
+                private _r = [12, 6 + 3 * (_kg ^ (1 / 3))] select (_kg > 0);
+                rSync_dcsBlasts pushBack [time, _aim, _r];
                 private _from = _aim vectorDiff (_d vectorMultiply 8);
                 private _b = createVehicle [_ammo, [0, 0, 3000], [], 0, "CAN_COLLIDE"];
                 _b setVariable ["rSync_dcs", true];
@@ -161,6 +171,29 @@ switch (_mode) do {
                 } forEach (_a select 1);
                 rSync_guns = _now;
             };
+            case "dk": {
+                private _id = parseNumber (_a select 1);
+                private _o = rSync_byId getOrDefault [_id, objNull];
+                if (isNull _o || {!alive _o}) exitWith {};
+                private _p = getPosASL _o;
+                private _why = "";
+                if ((rSync_dcsBlasts findIf {time - (_x select 0) < 15 && {(_p distance (_x select 1)) < (_x select 2)}}) >= 0) then {
+                    _why = "a DCS weapon went off next to it";
+                } else {
+                    private _i = rSync_strafe findIf {
+                        _x params ["_t", "_from", "_fwd"];
+                        private _rel = _p vectorDiff _from;
+                        private _along = _rel vectorDotProduct _fwd;
+                        time - _t < 10 && {_along > 0} && {_along < 3000}
+                            && {(vectorMagnitude (_rel vectorDiff (_fwd vectorMultiply _along))) < 25}
+                    };
+                    if (_i >= 0) then {_why = "a DCS gun run went over it"};
+                };
+                if (_why == "") exitWith {};
+                diag_log format ["rSync: %1 died in DCS and %2, so it dies here too", typeOf _o, _why];
+                {_x setDamage 1} forEach (crew _o);
+                _o setDamage 1;
+            };
             case "dead": {
                 private _tail = ":" + (_a select 1);
                 private _n = count _tail;
@@ -182,6 +215,12 @@ switch (_mode) do {
         // Arma rounds from its nose along its gun line, plus an imitation flash and sound on each player's machine.
         private _firing = [];
         private _airFiring = createHashMap;
+        private _logStrafe = time > rSync_strafeAt;
+        if (_logStrafe) then {
+            rSync_strafeAt = time + 0.2;
+            rSync_strafe = rSync_strafe select {time - (_x select 0) < 10};
+            rSync_dcsBlasts = rSync_dcsBlasts select {time - (_x select 0) < 30};
+        };
         {
             private _id = _x;
             _y params ["_cal", "_rps", "_carry"];
@@ -190,6 +229,7 @@ switch (_mode) do {
             private _e = [];
             {if (count _x > _n && {(_x select [count _x - _n]) == _tail}) exitWith {_e = _y}} forEach rSync_dcs;
             if (_e isEqualTo []) then {continue};
+            if (_logStrafe) then {rSync_strafe pushBack [time, _e select 3, vectorNormalized (_e select 4)]};
             if ((_e select 0) in rSync_units) then {_airFiring set [_e select 0, true]; continue};
             _firing pushBack [_e select 0, _cal];
             _e params ["", "", "", "_pos", "_dir", "_up", "_vel", "", "_t"];
@@ -229,9 +269,9 @@ switch (_mode) do {
             if (isMultiplayer) then {publicVariable "rSync_wstate"};
         };
 
-        // ---- laser designators and IR pointers -> DCS (5 times a second, so a moving beam follows smoothly)
+        // ---- laser designators and IR pointers -> DCS (20 times a second, so a moving beam follows smoothly)
         if (time > rSync_nextScan) then {
-            rSync_nextScan = time + 0.2;
+            rSync_nextScan = time + 0.05;
             private _list = [];
             private _ace = isClass (configFile >> "CfgPatches" >> "ace_laser");
             {
@@ -284,7 +324,11 @@ switch (_mode) do {
                     } forEach (allTurrets [_v, false]);
                 };
             } forEach (vehicles select {alive _x && {(crew _x) findIf {isPlayer _x} > -1}});
-            "rSync" callExtension ["send", [["lz", _list]]];
+            // the full list every time while anything is lasing, then one empty list so DCS takes the spots down
+            if (_list isNotEqualTo [] || {rSync_lzSent}) then {
+                "rSync" callExtension ["send", [["lz", _list]]];
+            };
+            rSync_lzSent = _list isNotEqualTo [];
         };
 
         // ---- smoke grenades/shells -> DCS smoke markers (each one once)

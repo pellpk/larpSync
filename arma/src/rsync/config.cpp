@@ -2,6 +2,8 @@ class CfgPatches {
     class rSync {
         name = "rSync";
         author = "rakostar";
+        versionStr = "0.8.0";                  // sent to the apps in "hello": change it with every Workshop update
+        version = 0.8;
         units[] = {};
         weapons[] = {};
         requiredVersion = 2.16;

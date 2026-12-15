@@ -211,8 +211,8 @@ namespace rSync
                     ArmaPort = port,
                     ArmaKey = key,
                 });
-                sync.StatusChanged += s => Dispatcher.Invoke(() => ShowStatus(s));
-                sync.Log += line => Dispatcher.Invoke(() => { log.Add(line); WriteLogToFile(line); });
+                sync.StatusChanged += s => Dispatcher.BeginInvoke(() => ShowStatus(s));
+                sync.Log += line => Dispatcher.BeginInvoke(() => { log.Add(line); WriteLogToFile(line); });
                 sync.MissionPatchOffer += (mission, summary) => Dispatcher.BeginInvoke(() => OfferMissionPatch(mission, summary));
                 await sync.StartAsync(); // returns straight away, reconnects itself
             }
@@ -238,8 +238,8 @@ namespace rSync
                 acre.SetVolume(n, s.Radio(n).Volume);
                 acre.SetEar(n, s.Radio(n).Ear);
             }
-            acre.StatusChanged += st => Dispatcher.Invoke(() => ShowRadioStatus(st));
-            acre.Log += line => Dispatcher.Invoke(() => { log.Add(line); WriteLogToFile(line); });
+            acre.StatusChanged += st => Dispatcher.BeginInvoke(() => ShowRadioStatus(st));
+            acre.Log += line => Dispatcher.BeginInvoke(() => { log.Add(line); WriteLogToFile(line); });
             await acre.StartAsync();
 
             if (radioPanel != null)
@@ -297,6 +297,8 @@ namespace rSync
         // radio status
         private void ShowRadioStatus(AcreStatus s)
         {
+            // a late update from a connection that's already been closed
+            if (acre == null) return;
             SetDot(dotTS, s.TeamSpeak, s.TeamSpeak == LinkState.Connected ? "ACRE plugin connected" : s.Detail);
             if (sync == null)
             {
@@ -311,6 +313,7 @@ namespace rSync
         // runs every time something changes 
         private void ShowStatus(SyncStatus s)
         {
+            if (sync == null) return;
             SetDot(dotDCS, s.Dcs, s.DcsDetail);
             SetDot(dotArma, s.Arma, s.ArmaDetail);
 
@@ -385,6 +388,11 @@ namespace rSync
         {
             AppSettings.Current.PilotName = txtPilotName.Text.Trim();
             AppSettings.Current.Save();
+            // already connected: use the new name now instead of on the next connect
+            if (acre != null)
+            {
+                acre.SetPilotName(AppSettings.Current.PilotName);
+            }
         }
 
         private void chkSyncHere_Changed(object sender, RoutedEventArgs e)

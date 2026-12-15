@@ -89,7 +89,7 @@ switch (_mode) do {
 
         {
             private _key = _x;
-            _y params ["_k", "_cls", "_side", "_pos", "_dir", "_up", "_vel", "_name", "_t", ["_agl", 1000], ["_life", 1], ["_dead", false], ["_gear", -1]];
+            _y params ["_k", "_cls", "_side", "_pos", "_dir", "_up", "_vel", "_name", "_t", ["_agl", 1000], ["_life", 1], ["_dead", false], ["_gear", -1], ["_ab", 0]];
             private _e = rSync_units getOrDefault [_key, []];
             private _air = _cls isKindOf "Air";
             private _man = _cls isKindOf "CAManBase";
@@ -219,6 +219,16 @@ switch (_mode) do {
                     _o setVariable ["rSync_gearDown", _down];
                     _o setVariable ["rSync_gearAt", time + 4];
                     (driver _o) action [["LandGearUp", "LandGear"] select _down, _o];
+                };
+            };
+
+            // ---- afterburner follows DCS: full throttle lights it on Arma jets that have one
+            if (_air && {_o isKindOf "Plane"}) then {
+                private _abOn = _ab > 0.3;
+                if (_abOn isNotEqualTo (_o getVariable ["rSync_ab", !_abOn]) || {time > (_o getVariable ["rSync_abAt", 0])}) then {
+                    _o setVariable ["rSync_ab", _abOn];
+                    _o setVariable ["rSync_abAt", time + 1];
+                    _o setAirplaneThrottle ([0.75, 1] select _abOn);
                 };
             };
 

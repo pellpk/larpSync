@@ -159,18 +159,35 @@ public sealed class AcreConnector : IAsyncDisposable
     /// <summary>Stops transmitting, disconnects from TeamSpeak and Arma (Arma removes the stand-in).</summary>
     public async Task StopAsync()
     {
-        StopTransmit();
+        // never throws: this runs from Disconnect and window closing, where an exception takes the whole app down
+        try { StopTransmit(); } catch { }
         _cts?.Cancel();
         if (_task != null) { try { await _task; } catch { } }
         _task = null;
-        _ts.Close();
-        _cockpit.Dispose();
-        await _arma.DisconnectAsync();
+        try { _ts.Close(); } catch { }
+        try { _cockpit.Dispose(); } catch { }
+        try { await _arma.DisconnectAsync(); } catch { }
         _armaState = _tsState = LinkState.Off;
-        Publish();
+        try { Publish(); } catch { }
     }
 
     public async ValueTask DisposeAsync() => await StopAsync();
+
+    /// <summary>
+    /// Changes the pilot name while connected ("" = read it from DCS again). The Arma server picks it up within a few
+    /// seconds and renames the jet.
+    /// </summary>
+    public void SetPilotName(string name)
+    {
+        _s.PilotName = (name ?? "").Trim();
+        if (_s.PilotName != "" && _s.PilotName != _pilot)
+        {
+            _pilot = _s.PilotName;
+            Say($"Pilot name is now {_pilot}");
+            if (_arma.Connected) TrySend("acre_join", _pilot, _unitId);
+            Publish();
+        }
+    }
 
     /// <summary>Tunes radio 1-6 (MHz, 30-512). Ignored while the radios follow the cockpit.</summary>
     public void SetFrequency(int radio, double mhz)

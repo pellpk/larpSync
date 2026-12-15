@@ -17,9 +17,10 @@ public sealed record DcsStatic(string Name, string Type, double Lat, double Lon,
 /// <param name="Forward">DCS frame vectors: x north, y up, z east.</param>
 /// <param name="Life">0..1, how much health it has left.</param>
 /// <param name="Gear">Planes: landing gear 1 down .. 0 up, -1 unknown.</param>
+/// <param name="Afterburner">Planes: afterburner flame 0 off .. 1 full.</param>
 public sealed record DcsUnit(string Id, string Type, int Coalition, string Kind, double Lat, double Lon, double Alt, double Agl,
     (double X, double Y, double Z) Forward, (double X, double Y, double Z) Up, (double X, double Y, double Z) Velocity, string Name,
-    double Life = 1, double Gear = -1);
+    double Life = 1, double Gear = -1, double Afterburner = 0);
 
 /// <summary>A DCS weapon in flight. Category: 1 missile, 2 rocket, 3 bomb.</summary>
 public sealed record DcsWeapon(string Id, string Type, int Category, double Lat, double Lon, double Alt,
@@ -33,9 +34,12 @@ public sealed record DcsImpact(string Id, string Type, int Category, double Expl
 /// <summary>An F10 map mark a DCS player placed. Coalition: -1 all, 0 neutral, 1 red, 2 blue.</summary>
 public sealed record DcsMark(int Id, int Coalition, string Text, double Lat, double Lon, string Author);
 
-/// <summary>Everything combat from one call: weapons flying, impacts, guns firing (unit id, gun name), deaths.</summary>
+/// <summary>
+/// Everything combat from one call: weapons flying, impacts, guns firing (unit id, gun name), deaths, and the rSync ids
+/// of Arma units whose DCS copy was destroyed.
+/// </summary>
 public sealed record DcsCombat(List<DcsWeapon> Flying, List<DcsImpact> Impacts, List<(string UnitId, string Gun)> Guns,
-    List<string> Dead);
+    List<string> Dead, List<string> ArmaKilled);
 
 /// <summary>
 /// The gRPC link to DCS-gRPC inside DCS (default port 50051). Uses Eval to run rSync's Lua in the mission.
@@ -94,7 +98,7 @@ public sealed class DcsLink : IDisposable
             double D(int i) => u[i].ValueKind == JsonValueKind.Number ? u[i].GetDouble() : 0;
             list.Add(new DcsUnit(u[0].GetString() ?? "", u[1].GetString() ?? "", (int)D(2), u[3].GetString() ?? "car",
                 D(4), D(5), D(6), D(7), (D(8), D(9), D(10)), (D(11), D(12), D(13)), (D(14), D(15), D(16)), u[17].GetString() ?? "",
-                u.GetArrayLength() > 18 ? D(18) : 1, u.GetArrayLength() > 19 ? D(19) : -1));
+                u.GetArrayLength() > 18 ? D(18) : 1, u.GetArrayLength() > 19 ? D(19) : -1, u.GetArrayLength() > 20 ? D(20) : 0));
         }
         return list;
     }
@@ -103,7 +107,7 @@ public sealed class DcsLink : IDisposable
     public async Task<DcsCombat> CombatSnapAsync(CancellationToken ct = default)
     {
         string json = await CallAsync(DcsLua.WSnap, ct);
-        var r = new DcsCombat(new(), new(), new(), new());
+        var r = new DcsCombat(new(), new(), new(), new(), new());
         using var doc = JsonDocument.Parse(json);
         var root = doc.RootElement;
         if (root.ValueKind != JsonValueKind.Array || root.GetArrayLength() < 4) return r;
@@ -123,6 +127,8 @@ public sealed class DcsLink : IDisposable
         foreach (var g in Items(root[2]))
             if (g.ValueKind == JsonValueKind.Array && g.GetArrayLength() >= 2) r.Guns.Add((S(g, 0), S(g, 1)));
         foreach (var d in Items(root[3])) r.Dead.Add(d.ValueKind == JsonValueKind.String ? d.GetString() ?? "" : d.ToString());
+        if (root.GetArrayLength() > 4)
+            foreach (var d in Items(root[4])) r.ArmaKilled.Add(d.ValueKind == JsonValueKind.String ? d.GetString() ?? "" : d.ToString());
         return r;
     }
 

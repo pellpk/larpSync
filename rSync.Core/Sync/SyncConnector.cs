@@ -158,11 +158,13 @@ public sealed class SyncConnector : IAsyncDisposable
     {
         if (_cts == null) return;
         _cts.Cancel();
-        try { if (_task != null) await _task; } catch (OperationCanceledException) { }
+        // never throws: a cancelled gRPC call ends in an RpcException, not OperationCanceledException, and an
+        // exception here used to take the whole app down when pressing Disconnect
+        try { if (_task != null) await _task; } catch { }
         try { if (_arma.Connected) _arma.SendClear(); } catch { }
         try { await _dcs.ClearStaticsAsync(); } catch { }
-        await _arma.DisconnectAsync();
-        _dcs.Dispose();
+        try { await _arma.DisconnectAsync(); } catch { }
+        try { _dcs.Dispose(); } catch { }
         _cts = null;
         Set(s => s with { Dcs = LinkState.Off, DcsDetail = "", Arma = LinkState.Off, ArmaDetail = "", UnitsToArma = 0, UnitsToDcs = 0 });
         Write("Stopped");
@@ -272,7 +274,7 @@ public sealed class SyncConnector : IAsyncDisposable
                 var up = Bekaa.DcsVectorToArma(u.Up.X, u.Up.Y, u.Up.Z, u.Lat, u.Lon);
                 var vel = Bekaa.DcsVectorToArma(u.Velocity.X, u.Velocity.Y, u.Velocity.Z, u.Lat, u.Lon);
                 int side = u.Coalition switch { 2 => 1, 1 => 0, _ => 3 };
-                _arma.SendUnit(new DcsUnitForArma(u.Id, u.Type, side, new ArmaVec(x, y, u.Alt), dir, up, vel, u.Name, u.Agl, u.Life, u.Gear));
+                _arma.SendUnit(new DcsUnitForArma(u.Id, u.Type, side, new ArmaVec(x, y, u.Alt), dir, up, vel, u.Name, u.Agl, u.Life, u.Gear, u.Afterburner));
                 (u.Kind is "plane" or "heli" ? airNow : groundNow).Add(u.Id);
             }
             foreach (var id in airLast.Where(id => !airNow.Contains(id))) _arma.SendGone(id);
@@ -311,6 +313,8 @@ public sealed class SyncConnector : IAsyncDisposable
             if (guns.Count > 0 || gunsFiring) _arma.SendGuns(guns);
             gunsFiring = guns.Count > 0;
             foreach (var id in combat.Dead) _arma.SendDead(id);
+            // DCS destroyed the copy of an Arma unit: Arma kills the real one if a DCS weapon went off next to it there
+            foreach (var id in combat.ArmaKilled) _arma.Send("dk", id);
 
             // ---- Arma combat -> DCS: explosions, hits on DCS units, smoke, lasers/IR pointers
             await SendCombatToDcsAsync(ct);
@@ -600,11 +604,21 @@ public sealed class SyncConnector : IAsyncDisposable
             _classes.TryGetValue(u.Type, out var info);
             string type = _map.ToDcs(u.Type, u.Kind, coalName, info);
             if (type == "") continue;
+            // vehicles drive themselves in DCS (they get Arma's position and velocity); anything else is a static put
             // a little ahead along its velocity, so in DCS it's where it is now and not where it was when Arma sent it
-            var pos = u.Velocity is { } v ? new ArmaVec(u.Pos.X + v.X * LeadSeconds, u.Pos.Y + v.Y * LeadSeconds, u.Pos.Z) : u.Pos;
+            bool drive = u.Kind is "car" or "apc" or "tank";
+            double lead = drive ? 0 : LeadSeconds;
+            var pos = u.Velocity is { } v ? new ArmaVec(u.Pos.X + v.X * lead, u.Pos.Y + v.Y * lead, u.Pos.Z) : u.Pos;
             var (dx, dz) = Bekaa.ArmaToDcs(pos.X, pos.Y);
+            double vx = 0, vz = 0;
+            if (drive && u.Velocity is { } vel)
+            {
+                var (ax, az) = Bekaa.ArmaToDcs(pos.X + vel.X, pos.Y + vel.Y);
+                vx = ax - dx;
+                vz = az - dz;
+            }
             double heading = Bekaa.ArmaDirToDcsHeading(u.Dir, u.Pos.X, u.Pos.Y) * Math.PI / 180;
-            yield return new DcsLua.Static("rSync_" + u.Id, type, coal, dx, dz, heading, u.Dead, u.Damage);
+            yield return new DcsLua.Static("rSync_" + u.Id, type, coal, dx, dz, heading, u.Dead, u.Damage, drive, vx, vz);
         }
     }
 
