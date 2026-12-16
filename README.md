@@ -15,6 +15,8 @@ hypothetically it could work with other maps, assuming DCS has a DLC map with th
 </p>
 <img src="docs/images/updater.png" width="300" alt="Update larpSync">
 
+<sub>yes... i know rsync is the name of another tool... i just thought itd be funny... :(<sub>
+
 ## What is this mod?
 this mod pretty much merges the two games xD
 
