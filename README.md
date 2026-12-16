@@ -1,6 +1,6 @@
 ### Gatekeeping is cringe. Let's make the world open source for all.
 
-# rSync (＾▽＾)
+# larpSync (＾▽＾)
 My attempt at syncing DCS and arma 3!
 [Inspiration](https://www.youtube.com/watch?v=_coi16IVO7Y)
 
@@ -9,11 +9,11 @@ Atm built for my [custom map](https://steamcommunity.com/sharedfiles/filedetails
 hypothetically it could work with other maps, assuming DCS has a DLC map with that area in it
 
 <p>
-  <img src="docs/images/app-connect.png" width="260" alt="rSync connect tab">
-  <img src="docs/images/app-settings.png" width="260" alt="rSync settings tab">
-  <img src="docs/images/radio-panel.png" width="190" alt="rSync radio panel">
+  <img src="docs/images/app-connect.png" width="260" alt="larpSync connect tab">
+  <img src="docs/images/app-settings.png" width="260" alt="larpSync settings tab">
+  <img src="docs/images/radio-panel.png" width="190" alt="larpSync radio panel">
 </p>
-<img src="docs/images/updater.png" width="300" alt="Update rSync">
+<img src="docs/images/updater.png" width="300" alt="Update larpSync">
 
 ## What is this mod?
 this mod pretty much merges the two games xD
@@ -38,7 +38,7 @@ Download @ [Releases](../../releases), Check out [INSTALL.md](INSTALL.md) for DC
 Needs [This Mod on all clients and the server.](https://steamcommunity.com/sharedfiles/filedetails/?id=3855590370)
 
 ## Building
-- App: open `rSync/rSync.slnx` in Visual Studio (.NET 8)
+- App: open `larpSync/larpSync.slnx` in Visual Studio (.NET 8)
 - Arma mod: `python tools/mkpbo.py`
 - Installer: `installer/build-installer.ps1` (needs Inno Setup 7)
 
@@ -70,7 +70,7 @@ Needs [This Mod on all clients and the server.](https://steamcommunity.com/share
 - no visible (non ir/sparkle) lasers in DCS
 
 ## Contributing
-i wont lie to you, everything under rSync.Core is a mess of spaghetti code and claude, i barely made it work lmfao
+i wont lie to you, everything under larpSync.Core is a mess of spaghetti code and claude, i barely made it work lmfao
 please do contribute (do know what you're doing, i will deny "claude do dis plz" requests), and i will not accept PRs that make the code worse, and i will not accept PRs that are not tested and working
 
 Send your log in issues please!

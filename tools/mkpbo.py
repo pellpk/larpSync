@@ -12,8 +12,8 @@ def pack(src, out, prefix):
     open(out,'wb').write(body+b'\0'+hashlib.sha1(body).digest())
     return [n for n,_ in files]
 if __name__=='__main__':
-    os.makedirs('arma/@rSync/addons',exist_ok=True)
-    print(pack('arma/src/rsync','arma/@rSync/addons/rsync.pbo','rsync'))
+    os.makedirs('arma/@larpSync/addons',exist_ok=True)
+    print(pack('arma/src/larpsync','arma/@larpSync/addons/larpsync.pbo','larpsync'))
     import shutil
-    if os.path.exists('extension/rSync_x64.dll'): shutil.copy('extension/rSync_x64.dll','arma/@rSync/rSync_x64.dll')
-    open('arma/@rSync/mod.cpp','w').write('name = "rSync";\nauthor = "rakostar";\noverview = "Links Arma 3 with DCS World through the rSync app.";\n')
+    if os.path.exists('extension/larpSync_x64.dll'): shutil.copy('extension/larpSync_x64.dll','arma/@larpSync/larpSync_x64.dll')
+    open('arma/@larpSync/mod.cpp','w').write('name = "larpSync";\nauthor = "rakostar";\noverview = "Links Arma 3 with DCS World through the larpSync app.";\n')

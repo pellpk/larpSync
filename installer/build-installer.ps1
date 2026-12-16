@@ -1,7 +1,7 @@
-# Builds installer\Output\rSync Installer v<version>.exe
+# Builds installer\Output\larpSync Installer v<version>.exe
 #   1. checks GitHub for the newest DCS-gRPC and ACRE2 releases and refreshes installer\payload if they're newer
-#   2. publishes the app and the updater (Update rSync.exe) as self-contained exes into installer\publish
-#   3. compiles installer\rSync.iss with Inno Setup
+#   2. publishes the app and the updater (Update larpSync.exe) as self-contained exes into installer\publish
+#   3. compiles installer\larpSync.iss with Inno Setup
 # Run from anywhere:  powershell -ExecutionPolicy Bypass -File installer\build-installer.ps1
 
 $ErrorActionPreference = 'Stop'
@@ -11,7 +11,7 @@ $payload = Join-Path $here 'payload'
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 
 function Latest($repoName) {
-    Invoke-RestMethod "https://api.github.com/repos/$repoName/releases/latest" -Headers @{ 'User-Agent' = 'rSync-build' }
+    Invoke-RestMethod "https://api.github.com/repos/$repoName/releases/latest" -Headers @{ 'User-Agent' = 'larpSync-build' }
 }
 
 # extracts the zip entries whose path (after an optional top folder) starts with $prefix, keeping their paths
@@ -41,7 +41,7 @@ function Refresh($name, $repoName, $folder, [scriptblock]$keep) {
     $asset = $r.assets | Where-Object { $_.name -like '*.zip' } | Select-Object -First 1
     Write-Host "$name ${tag}: downloading $($asset.name) ($([math]::Round($asset.size / 1MB)) MB)"
     $zip = Join-Path $env:TEMP $asset.name
-    Invoke-WebRequest $asset.browser_download_url -OutFile $zip -Headers @{ 'User-Agent' = 'rSync-build' }
+    Invoke-WebRequest $asset.browser_download_url -OutFile $zip -Headers @{ 'User-Agent' = 'larpSync-build' }
     if (Test-Path $dir) { Remove-Item $dir -Recurse -Force }
     New-Item -ItemType Directory $dir | Out-Null
     Extract $zip $dir $keep
@@ -62,7 +62,7 @@ Refresh 'ACRE2' 'IDI-Systems/acre2' 'acre' {
 }
 
 # the app and the updater, each one self-contained exe
-foreach ($proj in @('rSync\rSync\rSync.csproj', 'rSync\rSync.Updater\rSync.Updater.csproj')) {
+foreach ($proj in @('larpSync\larpSync\larpSync.csproj', 'larpSync\larpSync.Updater\larpSync.Updater.csproj')) {
     Write-Host "Publishing $proj..."
     dotnet publish (Join-Path $repo $proj) -c Release -r win-x64 --self-contained true `
         -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true `
@@ -70,33 +70,33 @@ foreach ($proj in @('rSync\rSync\rSync.csproj', 'rSync\rSync.Updater\rSync.Updat
     if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed: $proj" }
 }
 
-# the version: <Version> in rSync.csproj, so it's only set in one place
-$version = ([xml](Get-Content (Join-Path $repo 'rSync\rSync\rSync.csproj'))).Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1
-if (-not $version) { throw 'No <Version> in rSync.csproj' }
+# the version: <Version> in larpSync.csproj, so it's only set in one place
+$version = ([xml](Get-Content (Join-Path $repo 'larpSync\larpSync\larpSync.csproj'))).Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1
+if (-not $version) { throw 'No <Version> in larpSync.csproj' }
 Write-Host "Version $version"
 
 # the installer
 $iscc = @("$env:LOCALAPPDATA\Programs\Inno Setup 7\ISCC.exe", "${env:ProgramFiles(x86)}\Inno Setup 7\ISCC.exe",
           "$env:ProgramFiles\Inno Setup 7\ISCC.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
 if (-not $iscc) { throw 'Inno Setup 7 not found' }
-& $iscc /Q "/DAppVersion=$version" (Join-Path $here 'rSync.iss')
+& $iscc /Q "/DAppVersion=$version" (Join-Path $here 'larpSync.iss')
 if ($LASTEXITCODE -ne 0) { throw 'Inno Setup failed' }
-# rSync Server for DCS server admins: its own zip next to the installer
-Write-Host "Publishing rSync Server..."
+# larpSync Server for DCS server admins: its own zip next to the installer
+Write-Host "Publishing larpSync Server..."
 $serverOut = Join-Path $here 'publish-server'
 Remove-Item $serverOut -Recurse -Force -ErrorAction SilentlyContinue
-dotnet publish (Join-Path $repo 'rSync\rSync.Server\rSync.Server.csproj') -c Release -r win-x64 --self-contained true `
+dotnet publish (Join-Path $repo 'larpSync\larpSync.Server\larpSync.Server.csproj') -c Release -r win-x64 --self-contained true `
     -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true `
     -p:DebugType=none -p:GenerateDocumentationFile=false -o $serverOut -nologo -v q
-if ($LASTEXITCODE -ne 0) { throw 'dotnet publish failed: rSync Server' }
+if ($LASTEXITCODE -ne 0) { throw 'dotnet publish failed: larpSync Server' }
 $dcsOut = Join-Path $serverOut 'DCS Saved Games'
 New-Item -ItemType Directory -Force $dcsOut | Out-Null
 Copy-Item (Join-Path $here 'payload\dcs-grpc\*') $dcsOut -Recurse -Exclude 'release.txt' -Force
 New-Item -ItemType Directory -Force (Join-Path $dcsOut 'Scripts\Hooks') | Out-Null
-Copy-Item (Join-Path $repo 'dcs\Scripts\Hooks\rSync-hook.lua') (Join-Path $dcsOut 'Scripts\Hooks')
-Copy-Item (Join-Path $repo 'dcs\Scripts\Hooks\rSync-AutoConnect.lua') (Join-Path $dcsOut 'Scripts\Hooks')
+Copy-Item (Join-Path $repo 'dcs\Scripts\Hooks\larpSync-hook.lua') (Join-Path $dcsOut 'Scripts\Hooks')
+Copy-Item (Join-Path $repo 'dcs\Scripts\Hooks\larpSync-AutoConnect.lua') (Join-Path $dcsOut 'Scripts\Hooks')
 Copy-Item (Join-Path $here 'README-server.txt') $serverOut
-$zip = Join-Path $here "Output\rSync Server v$version.zip"
+$zip = Join-Path $here "Output\larpSync Server v$version.zip"
 Remove-Item $zip -ErrorAction SilentlyContinue
 Compress-Archive -Path (Join-Path $serverOut '*') -DestinationPath $zip
 Get-ChildItem (Join-Path $here 'Output') | Format-Table Name, @{ n = 'MB'; e = { [math]::Round($_.Length / 1MB, 1) } }

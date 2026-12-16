@@ -1,10 +1,10 @@
 #ngl claude made this, have fun other chatbots
 
-# rSync.Core – what your app can call
+# larpSync.Core – what your app can call
 
-Everything lives in the `rSync.Core` library. Add it to your solution (right-click the solution →
-**Add → Existing Project… → `rSync.Core\rSync.Core.csproj`**), then right-click your app project →
-**Add → Project Reference… → tick rSync.Core**. Put `using rSync.Core;` at the top of `MainWindow.xaml.cs`.
+Everything lives in the `larpSync.Core` library. Add it to your solution (right-click the solution →
+**Add → Existing Project… → `larpSync.Core\larpSync.Core.csproj`**), then right-click your app project →
+**Add → Project Reference… → tick larpSync.Core**. Put `using larpSync.Core;` at the top of `MainWindow.xaml.cs`.
 
 > **Threads:** every event below fires on a background thread. Anything that touches a control must go
 > inside `Dispatcher.Invoke(() => { ... });`.
@@ -26,7 +26,7 @@ sync.StatusChanged += s => Dispatcher.Invoke(() => { /* update dots, labels */ }
 sync.Log += line => Dispatcher.Invoke(() => { /* add to the log */ });
 
 await sync.StartAsync();   // returns straight away
-await sync.StopAsync();    // also removes rSync's units from both games
+await sync.StopAsync();    // also removes larpSync's units from both games
 ```
 
 | Member | What it is |
@@ -44,7 +44,7 @@ await sync.StopAsync();    // also removes rSync's units from both games
 | Property | Default | Meaning |
 |---|---|---|
 | `DcsHost`, `DcsPort` | `127.0.0.1`, `50051` | Where DCS-gRPC is. |
-| `ArmaHost`, `ArmaPort` | `127.0.0.1`, `50150` | The Arma server running @rSync. |
+| `ArmaHost`, `ArmaPort` | `127.0.0.1`, `50150` | The Arma server running @larpSync. |
 | `ArmaKey` | `""` | The key set in the server's CBA settings. |
 | `Name` | PC name | Shows in the Arma server's log. |
 | `UpdatesPerSecond` | `10` | How often aircraft positions are sent. |
@@ -80,7 +80,7 @@ part Arma normally plays for the ACRE TeamSpeak plugin on the pilot's PC.
 
 Needs: TeamSpeak 3 with the ACRE2 plugin, in the **same TeamSpeak channel** as the Arma players, and
 **Arma not running on the same PC** (only one program can talk to the ACRE plugin). The Arma server needs
-ACRE2, CBA and @rSync, and the DCS units must be reaching Arma (a `SyncConnector` running somewhere: the
+ACRE2, CBA and @larpSync, and the DCS units must be reaching Arma (a `SyncConnector` running somewhere: the
 pilot's PC in DCS singleplayer, the DCS server in DCS multiplayer). ACRE only works in Arma *multiplayer*
 (a hosted or dedicated server), not Arma singleplayer.
 
@@ -104,8 +104,8 @@ pilot's PC in DCS singleplayer, the DCS server in DCS multiplayer). ACRE only wo
 | Property | Default | Meaning |
 |---|---|---|
 | `ArmaHost`, `ArmaPort`, `ArmaKey` | 127.0.0.1, 50150, "" | Same Arma server and key as the sync. |
-| `PilotName` | "" | Your DCS player name; the server finds your aircraft by it. Empty = read it automatically: from the rSync DCS hook (singleplayer and multiplayer), else from DCS-gRPC (singleplayer). A textbox for it is only a fallback. |
-| `DcsSavedGames` | null | DCS's Saved Games folder, where the hook writes `rSync\status.json`. Null = finds `Saved Games\DCS` (or `DCS.openbeta`). |
+| `PilotName` | "" | Your DCS player name; the server finds your aircraft by it. Empty = read it automatically: from the larpSync DCS hook (singleplayer and multiplayer), else from DCS-gRPC (singleplayer). A textbox for it is only a fallback. |
+| `DcsSavedGames` | null | DCS's Saved Games folder, where the hook writes `larpSync\status.json`. Null = finds `Saved Games\DCS` (or `DCS.openbeta`). |
 | `DcsHost`, `DcsPort` | 127.0.0.1, 50051 | DCS-gRPC, the second place it looks for the pilot name. |
 | `Radio1MHz`, `Radio2MHz` | 60.0, 61.0 | Starting frequencies. |
 
@@ -126,8 +126,8 @@ TeamSpeak channel: once connected, the app asks the ACRE plugin to move the pilo
 channel, exactly like Arma's ACRE does (and back again on disconnect). The pilot still joins the TeamSpeak
 server himself.
 
-The DCS hook (`dcs/Scripts/Hooks/rSync-hook.lua`) goes in `Saved Games\DCS\Scripts\Hooks\` on every pilot's
-PC (your installer's job). Every 2 seconds in a mission it writes `Saved Games\DCS\rSync\status.json` with
+The DCS hook (`dcs/Scripts/Hooks/larpSync-hook.lua`) goes in `Saved Games\DCS\Scripts\Hooks\` on every pilot's
+PC (your installer's job). Every 2 seconds in a mission it writes `Saved Games\DCS\larpSync\status.json` with
 `name`, `multiplayer`, `server`, `slot`, `side`, `mission` and `time`.
 
 Push-to-talk tip: WPF key events only fire while your window has focus, and the pilot is in DCS. Start with
@@ -142,18 +142,18 @@ strength is a distance and radio-horizon estimate, since ACRE's terrain model on
 
 | Class | What it does |
 |---|---|
-| `rSync.Core.Arma.ArmaLink` | The TCP link to the Arma server (auth with the key, messages both ways). |
-| `rSync.Core.Dcs.DcsLink` | The gRPC link to DCS-gRPC; runs rSync's Lua in the mission. |
-| `rSync.Core.Dcs.DcsLua` | That Lua. |
-| `rSync.Core.Geo.Bekaa` | DCS ⇄ Arma coordinate conversion for the Bekaa map. |
-| `rSync.Core.Mapping.TypeMap` | Which Arma model shows which DCS type and back (`typemap.json`, editable). |
-| `rSync.Core.Sqf.SqfArray` | Reads/writes the SQF-array text both sides talk in. |
+| `larpSync.Core.Arma.ArmaLink` | The TCP link to the Arma server (auth with the key, messages both ways). |
+| `larpSync.Core.Dcs.DcsLink` | The gRPC link to DCS-gRPC; runs larpSync's Lua in the mission. |
+| `larpSync.Core.Dcs.DcsLua` | That Lua. |
+| `larpSync.Core.Geo.Bekaa` | DCS ⇄ Arma coordinate conversion for the Bekaa map. |
+| `larpSync.Core.Mapping.TypeMap` | Which Arma model shows which DCS type and back (`typemap.json`, editable). |
+| `larpSync.Core.Sqf.SqfArray` | Reads/writes the SQF-array text both sides talk in. |
 
 ---
 
 ## Setting things up to test
 
 - **DCS:** DCS-gRPC installed, and in `Saved Games\DCS\Config\dcs-grpc.lua`: `evalEnabled = true`.
-- **Arma:** load `@rSync` (server and players). The DLL only runs on the server; BattlEye must be off for now.
-  Server settings are in **Options → Addon Options → rSync** (needs CBA): port, key, "allow apps on other PCs".
-- Without CBA, a mission can set `rSync_port`, `rSync_key`, `rSync_remote` in its `init.sqf`.
+- **Arma:** load `@larpSync` (server and players). The DLL only runs on the server; BattlEye must be off for now.
+  Server settings are in **Options → Addon Options → larpSync** (needs CBA): port, key, "allow apps on other PCs".
+- Without CBA, a mission can set `larpSync_port`, `larpSync_key`, `larpSync_remote` in its `init.sqf`.

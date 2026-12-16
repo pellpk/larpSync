@@ -1,0 +1,6 @@
+<Solution>
+  <Project Path="../larpSync.Core/larpSync.Core.csproj" />
+  <Project Path="larpSync/larpSync.csproj" />
+  <Project Path="larpSync.Updater/larpSync.Updater.csproj" />
+  <Project Path="larpSync.Server/larpSync.Server.csproj" />
+</Solution>
