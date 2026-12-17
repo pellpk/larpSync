@@ -48,6 +48,17 @@ if base == bundled then
        [=[lfs.writedir() .. [[Scripts\larpSync\srs\DCS-SRS-Modules]]]=])
 end
 
+-- flares and chaff left, so Arma's copy of the jet can drop them too. The bundled copy already has this, SRS's doesn't.
+if not src:find("larpsyncCm", 1, true) then
+  local done
+  src, done = replace(src, "_update.unitId = LoGetPlayerPlaneId()", [=[_update.unitId = LoGetPlayerPlaneId()
+        pcall(function()
+            local cm = LoGetSnares()
+            if cm then _update.larpsyncCm = { flare = cm.flare or -1, chaff = cm.chaff or -1 } end
+        end)]=])
+  if not done then err("no flares/chaff: SRS's export script changed. Radios still work") end
+end
+
 if not ok then
   err("not starting: SRS's export script changed in a way larpSync doesn't understand (ports would clash with SRS)")
   return
