@@ -64,10 +64,8 @@ Needs [This Mod on all clients and the server.](https://steamcommunity.com/share
 - There isn't any civilian human models in DCS, so they dont exist in DCS.
 - Model matching isnt 100% perfect
 - DCS pilot IR lasers dont show in Arma
-- Both missions are set up kinda separately
-- With the weather sync, if it's changed in Zeus, it won't reflect in DCS
 - DCS weather sync is only one way, from Arma to DCS
-- no visible (non ir/sparkle) lasers in DCS
+- Guns might be a bit short in arma
 
 ## Contributing
 i wont lie to you, everything under larpSync.Core is a mess of my spaghetti code and claude, i barely made it work lmfao - sorry if its perma unreadable
