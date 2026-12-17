@@ -10,7 +10,7 @@ namespace larpSync.Core.Dcs;
 /// <param name="Seat">0 front seat, 1 back seat...</param>
 /// <param name="ArmaAddress">"host:port" from the DCS server's larpSync-AutoConnect hook, "" if none.</param>
 /// <param name="MissionFile">The .miz DCS has loaded.</param>
-/// <param name="LoadId">Counts mission loads on a DCS server; with <paramref name="WantPatch"/> the hook asks for
+/// <param name="LoadId">Counts mission loads; on a DCS server, with <paramref name="WantPatch"/> the hook asks for
 /// that load to be replaced by a copy with Arma's time and weather (see <see cref="MissionPatch"/>).</param>
 /// <param name="Folder">The Saved Games\DCS folder this was read from.</param>
 public sealed record HookStatus(string Name, bool Multiplayer, bool Server, string UnitId, int Seat, int Side,

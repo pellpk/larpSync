@@ -99,10 +99,8 @@ end
 function larpSync.onMissionLoadEnd()
   loadedAt = DCS.getRealTime()
   if skipNext then skipNext = false wantPatch = false return end
-  if DCS.isServer() and DCS.isMultiplayer() then
-    loadId = loadId + 1
-    wantPatch = true
-  end
+  loadId = loadId + 1                  -- in singleplayer too: the app offers the time and weather once per load
+  wantPatch = DCS.isServer() == true and DCS.isMultiplayer() == true
 end
 function larpSync.onSimulationStart() nextWrite = 0 safe(true) end
 function larpSync.onSimulationStop()
