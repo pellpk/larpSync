@@ -23,6 +23,10 @@ A.guns = A.guns or {}
 A.dead = A.dead or {}
 A.spotList = A.spotList or {}
 A.wn = A.wn or 0
+A.rest = A.rest or {}
+A.lt = A.lt or {}
+A.strobeList = A.strobeList or {}
+A.strobeOn = A.strobeOn or {}
 
 local function kindOf(u, cat)
   if cat == 0 then return "plane" end
@@ -41,6 +45,22 @@ local function kindOf(u, cat)
   return k
 end
 
+-- an aircraft's outside lights from its model: 1 navigation/strobe (arguments 190-199), 2 taxi/landing (208-211), 3 both.
+-- Looked at 10 times a second and held for 2 s, so a blinking light counts as on.
+local function lights(u)
+  local now, id = timer.getTime(), tostring(u:getID())
+  local l = A.lt[id]
+  if not l then l = { at = -1, nav = -9, land = -9 } A.lt[id] = l end
+  if now - l.at >= 0.1 then
+    l.at = now
+    pcall(function()
+      for i = 190, 199 do if (u:getDrawArgumentValue(i) or 0) > 0.1 then l.nav = now break end end
+      for i = 208, 211 do if (u:getDrawArgumentValue(i) or 0) > 0.1 then l.land = now break end end
+    end)
+  end
+  return (now - l.nav < 2 and 1 or 0) + (now - l.land < 2 and 2 or 0)
+end
+
 -- every unit inside the boxes (DCS map metres: x north, z east). Air uses the first box, ground/ships
 -- the second and only when ground is true.
 function A.snap(ax0, ax1, az0, az1, gx0, gx1, gz0, gz1, ground)
@@ -50,7 +70,7 @@ function A.snap(ax0, ax1, az0, az1, gx0, gx1, gz0, gz1, ground)
       if cat < 2 or ground then
         for _, g in ipairs(coalition.getGroups(side, cat) or {}) do
           for _, u in ipairs(g:getUnits() or {}) do
-            -- (not larpSync's own driving copies of Arma's vehicles)
+            -- (nothing larpSync placed itself)
             if u:isExist() and u:isActive() and string.sub(u:getName() or "", 1, 9) ~= "larpSync_" then
               local p = u:getPosition()
               local x, z = p.p.x, p.p.z
@@ -61,15 +81,26 @@ function A.snap(ax0, ax1, az0, az1, gx0, gx1, gz0, gz1, ground)
                 local lat, lon = coord.LOtoLL(p.p)
                 local v = u:getVelocity()
                 local agl = p.p.y - land.getHeight({x = x, y = z})
+                local alt = p.p.y
+                if cat < 2 then
+                  -- DCS measures from the middle of the aircraft, Arma from its wheels: take off the height this type
+                  -- sits at on the ground (known once one has been on the ground)
+                  local t = u:getTypeName()
+                  pcall(function() if not u:inAir() and agl > 0 and agl < 5 then A.rest[t] = agl end end)
+                  local rest = A.rest[t] or 0
+                  agl, alt = math.max(0, agl - rest), alt - rest
+                end
                 local life = 1
                 pcall(function() life = math.max(0, u:getLife()) / math.max(1, u:getLife0()) end)
                 local gear = -1
                 if cat == 0 then pcall(function() gear = u:getDrawArgumentValue(0) end) end   -- nose gear: 1 down, 0 up
                 local ab = 0                                    -- afterburner flame, right/left engine: 0 off .. 1 full
                 if cat == 0 then pcall(function() ab = math.max(u:getDrawArgumentValue(28) or 0, u:getDrawArgumentValue(29) or 0) end) end
+                local lt = 0
+                if cat < 2 then lt = lights(u) end
                 A.byId[tostring(u:getID())] = u
-                out[#out + 1] = { tostring(u:getID()), u:getTypeName(), side, kindOf(u, cat), lat, lon, p.p.y, agl,
-                  p.x.x, p.x.y, p.x.z, p.y.x, p.y.y, p.y.z, v.x, v.y, v.z, u:getPlayerName() or u:getName() or "", life, gear, ab }
+                out[#out + 1] = { tostring(u:getID()), u:getTypeName(), side, kindOf(u, cat), lat, lon, alt, agl,
+                  p.x.x, p.x.y, p.x.z, p.y.x, p.y.y, p.y.z, v.x, v.y, v.z, u:getPlayerName() or u:getName() or "", life, gear, ab, lt }
               end
             end
           end
@@ -125,10 +156,11 @@ function A.remove(name, cur)
   A.live[name] = nil
 end
 
--- destroy whatever is in DCS under this name: the static or driving vehicle larpSync placed
+-- destroy whatever is in DCS under this name
 function A.unplace(name, cur)
+  A.dropStrobesOn(name)
   local gone = false
-  for _, o in ipairs({ cur and cur.obj, StaticObject.getByName(name), Group.getByName(name) }) do
+  for _, o in ipairs({ cur and cur.obj, StaticObject.getByName(name) }) do
     if o then pcall(function() if o:isExist() then o:destroy() end gone = true end) end
   end
   return gone
@@ -148,7 +180,7 @@ function A.takeSpots(name)
   local out = {}
   for key, cur in pairs(A.spotList) do
     if cur.host == name then
-      out[#out + 1] = { key = key, kind = cur.kind, code = cur.code, pt = cur.pt }
+      out[#out + 1] = { key = key, kind = cur.kind, code = cur.code, pt = cur.pt, sh = cur.sh, from = cur.from, t0 = cur.t0, dt = cur.dt, last = cur.last }
       A.dropSpot(key)
     end
   end
@@ -161,65 +193,73 @@ function A.putSpots(list, name, o)
     if s.pt then
       local spot
       pcall(function()
-        if s.kind == 0 then spot = Spot.createLaser(o, { x = 0, y = 2, z = 0 }, s.pt, s.code)
-        else spot = Spot.createInfraRed(o, { x = 0, y = 2, z = 0 }, s.pt) end
+        if s.kind == 0 then spot = Spot.createLaser(o, { x = 0, y = 2, z = 0 }, s.sh, s.code)
+        else spot = Spot.createInfraRed(o, { x = 0, y = 2, z = 0 }, s.sh) end
       end)
-      if spot then A.spotList[s.key] = { spot = spot, kind = s.kind, code = s.code, host = name, pt = s.pt } end
+      if spot then
+        A.spotList[s.key] = { spot = spot, kind = s.kind, code = s.code, host = name, pt = s.pt, sh = s.sh, from = s.from,
+          t0 = s.t0, dt = s.dt, last = s.last }
+      end
     end
   end
 end
 
--- Arma's ground vehicles go in as real DCS vehicles that drive themselves (DCS's own AI, guns held), so they move
--- smoothly and a targeting pod's point track stays on them. If DCS won't make one of a type, it's a static instead.
-A.noDrive = A.noDrive or {}
-local function vehOptions(g)
-  pcall(function()
-    local c = g:getController()
-    c:setOption(AI.Option.Ground.id.ROE, AI.Option.Ground.val.ROE.WEAPON_HOLD)
-    c:setOption(AI.Option.Ground.id.ALARM_STATE, AI.Option.Ground.val.ALARM_STATE.GREEN)
-    if AI.Option.Ground.id.DISPERSE_ON_ATTACK then c:setOption(AI.Option.Ground.id.DISPERSE_ON_ATTACK, 0) end
-  end)
+-- Arma's ground vehicles and infantry are statics that get re-placed up to 30 times a second. DCS can't move a static, so each step
+-- deletes it and puts it back a little further on. A.statics says where Arma has it; this fills in the steps between.
+local function alive(cur)
+  local ok, yes = pcall(function() return cur.obj:isExist() and cur.obj:getLife() > 0 end)
+  return ok and yes == true
 end
 
-local function addVehicle(c, name, typ, x, z, h)
-  local g
-  pcall(function()
-    g = coalition.addGroup(c, Group.Category.GROUND, {
-      name = name, task = "Ground Nothing",
-      units = { { name = name, type = typ, x = x, y = z, heading = h, skill = "Average", playerCanDrive = false } },
-      route = { points = { { x = x, y = z, type = "Turning Point", action = "Off Road", speed = 0 } } } })
-  end)
-  local u
-  if g then pcall(function() u = g:getUnit(1) end) end
-  if not u then
-    if g then pcall(function() g:destroy() end) end
-    return nil
+local function turn(from, to)
+  local d = (to - from) % (2 * math.pi)
+  if d > math.pi then d = d - 2 * math.pi end
+  return d
+end
+
+function A.glide()
+  local now, n = timer.getTime(), 0
+  for name, cur in pairs(A.live) do
+    if cur.glide and not cur.dead and not cur.killed then
+      local dt = math.min(now - cur.gt, 0.25)
+      cur.gt = now
+      -- no news for a while: stop where it should be by now instead of driving on
+      local age = now - cur.tt + 0.1
+      local vx, vz = cur.vx, cur.vz
+      if age > 0.6 then age = 0.6 vx, vz = 0, 0 end
+      local tx, tz = cur.tx + cur.vx * age, cur.tz + cur.vz * age
+      local x, z = cur.x + vx * dt, cur.z + vz * dt
+      local k = math.min(dt * 8, 1)
+      x, z = x + (tx - x) * k, z + (tz - z) * k
+      local ex, ez = tx - x, tz - z
+      local gap = ex * ex + ez * ez
+      local dh = turn(cur.h, cur.th)
+      if gap > 2500 or (vx == 0 and vz == 0 and gap < 0.02) then x, z = tx, tz end
+      local h = math.abs(dh) < 0.01 and cur.th or cur.h + dh * k
+      if math.abs(x - cur.x) > 0.01 or math.abs(z - cur.z) > 0.01 or math.abs(turn(cur.h, h)) > 0.002 then
+        n = n + 1
+        if not alive(cur) then
+          A.markKilled(name, cur)
+        else
+          local spots = A.takeSpots(name)
+          A.unplace(name, cur)
+          local obj
+          pcall(function() obj = coalition.addStaticObject(cur.c, { name = name, type = cur.t, x = x, y = z, heading = h, dead = false }) end)
+          cur.obj, cur.x, cur.z, cur.h = obj, x, z, h
+          A.putSpots(spots, name, obj)
+        end
+      end
+    end
   end
-  vehOptions(g)
-  timer.scheduleFunction(function() if g:isExist() then vehOptions(g) end end, nil, timer.getTime() + 1)
-  return u
+  -- at most about 600 placements a second, however many are moving
+  return math.max(1 / 30, n / 600)
 end
-
--- drive a copy to where Arma has it: aim 2 s ahead along Arma's velocity at the speed that gets it there in
--- 2 s, so it keeps pace without overshooting. New orders twice a second at most.
-local function drive(cur, x, z, vx, vz)
-  local now = timer.getTime()
-  if cur.next and now < cur.next then return end
-  local ok, p = pcall(function() return cur.obj:getPoint() end)
-  if not ok or not p then return end
-  local moving = vx * vx + vz * vz > 0.25
-  local tx, tz = x, z
-  if moving then tx, tz = x + vx * 2, z + vz * 2 end
-  local dx, dz = tx - p.x, tz - p.z
-  local dist = math.sqrt(dx * dx + dz * dz)
-  if not moving and dist < 4 then return end           -- parked where Arma has it
-  cur.next = now + 0.5
-  local spd = math.min(40, math.max(1, dist / 2))
-  pcall(function()
-    cur.obj:getGroup():getController():setTask({ id = "Mission", params = { route = { points = {
-      { x = p.x, y = p.z, type = "Turning Point", action = "Off Road", speed = spd },
-      { x = tx, y = tz, type = "Turning Point", action = "Off Road", speed = spd } } } } })
-  end)
+if not A.glideOn then
+  A.glideOn = true
+  timer.scheduleFunction(function(_, t)
+    local ok, wait = pcall(A.glide)
+    return t + (ok and wait or 0.1)
+  end, nil, timer.getTime() + 0.1)
 end
 
 function A.statics(list)
@@ -227,15 +267,13 @@ function A.statics(list)
   for _, s in ipairs(list) do
     local name, typ, coal, x, z, h, dead, dmg = s[1], s[2], s[3], s[4], s[5], s[6], s[7] == true, s[8] or 0
     local vx, vz = s[10] or 0, s[11] or 0
-    local veh = s[9] == true and not dead and not A.noDrive[typ]
+    local glide = s[9] == true and not dead
     seen[name] = true
     local old = A.live[name]
     -- DCS doesn't always send a "dead" event (run over by a taxiing jet, say), so look too
     if old and not old.dead and not old.killed and old.obj then
       local ok, alive = pcall(function()
-        if not old.obj:isExist() then return false end
-        if old.veh then return old.obj:getLife() >= 1 end
-        return old.obj:getLife() > 0
+        return old.obj:isExist() and old.obj:getLife() > 0
       end)
       if ok and not alive then A.markKilled(name, old) end
     end
@@ -243,19 +281,10 @@ function A.statics(list)
     -- seconds so Arma has time to report it dead if the same weapon killed it there too
     local revive = old and old.killed and not dead and timer.getTime() - old.killed > 4
     local changed
-    if veh then
-      -- a driving copy is only put back if it's gone, changed, or got stuck far from where Arma has it
-      local far = false
-      if old and old.veh and not old.killed then
-        local ok, p = pcall(function() return old.obj:getPoint() end)
-        if ok and p then
-          local ex, ez = p.x - x, p.z - z
-          far = math.sqrt(ex * ex + ez * ez) > math.max(50, math.sqrt(vx * vx + vz * vz) * 5)
-        else far = true end
-      end
-      changed = not old or revive or far or not old.veh or old.t ~= typ or old.coal ~= coal
+    if glide then
+      changed = not old or revive or not old.glide or old.t ~= typ or old.dead or old.coal ~= coal     -- A.glide moves it
     else
-      changed = not old or revive or old.veh or old.t ~= typ or old.dead ~= dead or math.abs(old.x - x) > 1
+      changed = not old or revive or old.glide or old.t ~= typ or old.dead ~= dead or math.abs(old.x - x) > 1
         or math.abs(old.z - z) > 1 or math.abs(old.h - h) > 0.05
     end
     if (old and old.killed and not revive and not dead) then changed = false end
@@ -267,18 +296,8 @@ function A.statics(list)
         -- can't take over a vehicle's name), or dead copies pile up on the spot
         if old then A.unplace(name, old) end
         local obj
-        if veh then
-          obj = addVehicle(c, name, typ, x, z, h)
-          if not obj then
-            A.noDrive[typ] = true
-            veh = false
-            env.info("larpSync: DCS won't make a driving " .. typ .. ", showing it as a static")
-          end
-        end
-        if not obj then
-          pcall(function() obj = coalition.addStaticObject(c, { name = name, type = typ, x = x, y = z, heading = h, dead = dead }) end)
-        end
-        A.live[name] = { t = typ, x = x, z = z, h = h, dead = dead, obj = obj, veh = veh, coal = coal,
+        pcall(function() obj = coalition.addStaticObject(c, { name = name, type = typ, x = x, y = z, heading = h, dead = dead }) end)
+        A.live[name] = { t = typ, x = x, z = z, h = h, dead = dead, obj = obj, glide = glide, coal = coal, c = c, gt = timer.getTime(),
           smoke = old and old.smoke, sx = old and old.sx, sz = old and old.sz }
         A.putSpots(spots, name, obj)
         placed = placed + 1
@@ -286,12 +305,12 @@ function A.statics(list)
     end
     local cur = A.live[name]
     if cur then
-      if cur.veh and not cur.killed then
-        cur.x, cur.z = x, z
-        drive(cur, x, z, vx, vz)
+      if cur.glide and (x ~= cur.tx or z ~= cur.tz or vx ~= cur.vx or vz ~= cur.vz or not cur.tt) then
+        cur.tx, cur.tz, cur.vx, cur.vz, cur.tt = x, z, vx, vz, timer.getTime()
       end
+      cur.th = h
       shown = shown + 1
-      A.damage(name, cur, dead and 0 or dmg, cur.veh and 40 or 5)
+      A.damage(name, cur, dead and 0 or dmg, cur.glide and 40 or 5)
     end
   end
   for name, cur in pairs(A.live) do
@@ -346,8 +365,9 @@ function A.onEvent(e)
     local ok, name = pcall(function() return e.initiator:getName() end)
     local cur = ok and type(name) == "string" and A.live[name]
     if cur then
-      -- a copy of an Arma unit (static or driving vehicle)
-      if not cur.dead and not cur.killed then A.markKilled(name, cur) end
+      -- a copy of an Arma unit. One that's being moved gets deleted and re-placed all the time: only count it
+      -- when the one that's there now is dead
+      if not cur.dead and not cur.killed and not (cur.glide and alive(cur)) then A.markKilled(name, cur) end
     elseif isUnit(e.initiator) then
       local id = tostring(e.initiator:getID())
       A.dead[#A.dead + 1] = id
@@ -461,9 +481,12 @@ function A.spots(list)
     seen[key] = true
     local cur = A.spotList[key]
     if cur and cur.kind == kind then
-      cur.pt = pt
+      -- A.slide moves it there over the time one update takes
+      local now = timer.getTime()
+      cur.from, cur.pt, cur.t0 = cur.sh, pt, now
+      cur.dt = math.max(0.03, math.min(0.25, now - cur.last))
+      cur.last = now
       pcall(function()
-        cur.spot:setPoint(pt)
         if kind == 0 and cur.code ~= code then cur.spot:setCode(code) cur.code = code end
       end)
     else
@@ -482,13 +505,91 @@ function A.spots(list)
           if kind == 0 then spot = Spot.createLaser(o, { x = 0, y = 2, z = 0 }, pt, code)
           else spot = Spot.createInfraRed(o, { x = 0, y = 2, z = 0 }, pt) end
         end)
-        if spot then A.spotList[key] = { spot = spot, kind = kind, code = code, host = host, pt = pt } end
+        if spot then A.spotList[key] = { spot = spot, kind = kind, code = code, host = host, pt = pt, sh = pt, from = pt, t0 = 0, dt = 0.1, last = timer.getTime() } end
       end
     end
   end
   for key, _ in pairs(A.spotList) do
     if not seen[key] then A.dropSpot(key) end
   end
+end
+
+-- lasers and IR pointers move smoothly between updates, 50 times a second
+function A.slide()
+  local now = timer.getTime()
+  for _, cur in pairs(A.spotList) do
+    if cur.sh ~= cur.pt then
+      local k = (now - cur.t0) / cur.dt
+      if k >= 1 then cur.sh = cur.pt
+      else
+        local a, b = cur.from, cur.pt
+        cur.sh = { x = a.x + (b.x - a.x) * k, y = a.y + (b.y - a.y) * k, z = a.z + (b.z - a.z) * k }
+      end
+      pcall(function() cur.spot:setPoint(cur.sh) end)
+    end
+  end
+end
+if not A.slideOn then
+  A.slideOn = true
+  timer.scheduleFunction(function(_, t) pcall(A.slide) return t + 0.02 end, nil, timer.getTime() + 0.02)
+end
+
+-- IR strobes: { {key, name of the copy wearing it or "", x, z, height above ground}, ... }. DCS has no strobe, so each
+-- one is a short upright IR pointer beam that blinks like ACE's (0.1 s on, 1.1 s off).
+function A.strobes(list)
+  A.strobeList = list
+  return 0
+end
+
+function A.dropStrobesOn(name)
+  for i = #A.strobeOn, 1, -1 do
+    local s = A.strobeOn[i]
+    if not name or s.host == name then
+      pcall(function() s.spot:destroy() end)
+      table.remove(A.strobeOn, i)
+    end
+  end
+end
+
+-- the copy to hang a strobe on: whoever wears it, else the nearest one
+local function strobeHost(src, x, z)
+  local l = A.live[src]
+  if l and not l.killed and l.obj then return src, l.obj end
+  local best, host, obj
+  for name, c in pairs(A.live) do
+    if not c.dead and not c.killed and c.obj then
+      local d = (c.x - x) ^ 2 + (c.z - z) ^ 2
+      if not best or d < best then best, host, obj = d, name, c.obj end
+    end
+  end
+  return host, obj
+end
+
+function A.blink()
+  for _, s in ipairs(A.strobeList) do
+    local host, o = strobeHost(s[2], s[3], s[4])
+    if o then
+      pcall(function()
+        local y = land.getHeight({ x = s[3], y = s[4] }) + s[5]
+        local p = o:getPosition()
+        local d = { x = s[3] - p.p.x, y = y - p.p.y, z = s[4] - p.p.z }
+        local function dot(v) return d.x * v.x + d.y * v.y + d.z * v.z end
+        local spot = Spot.createInfraRed(o, { x = dot(p.x), y = dot(p.y), z = dot(p.z) }, { x = s[3], y = y + 1.5, z = s[4] })
+        if spot then A.strobeOn[#A.strobeOn + 1] = { spot = spot, host = host } end
+      end)
+    end
+  end
+end
+if not A.blinkOn then
+  A.blinkOn = true
+  timer.scheduleFunction(function(_, t)
+    if #A.strobeOn > 0 then
+      A.dropStrobesOn()
+      return t + 1.1
+    end
+    pcall(A.blink)
+    return t + (#A.strobeOn > 0 and 0.1 or 0.5)
+  end, nil, timer.getTime() + 0.5)
 end
 
 function A.dropSpot(key)
@@ -508,6 +609,8 @@ end
 function A.clear()
   for key, _ in pairs(A.spotList) do A.dropSpot(key) end
   A.spotList = {}
+  A.strobeList = {}
+  A.dropStrobesOn()
   for name, cur in pairs(A.live) do A.remove(name, cur) end
   A.live = {}
   return 0
@@ -635,11 +738,11 @@ return "ok"
     /// <param name="Z">DCS z (east).</param>
     /// <param name="HeadingRad">DCS map heading in radians.</param>
     /// <param name="Damage">0..1 how damaged the Arma unit is (DCS shows smoke, then fire).</param>
-    /// <param name="Drive">A ground vehicle: shown as a DCS vehicle that drives itself after the Arma one.</param>
-    /// <param name="Vx">DCS velocity north, m/s (for Drive).</param>
-    /// <param name="Vz">DCS velocity east, m/s (for Drive).</param>
+    /// <param name="Glide">A ground vehicle or soldier: moved smoothly between updates instead of once per update.</param>
+    /// <param name="Vx">DCS velocity north, m/s (for Glide).</param>
+    /// <param name="Vz">DCS velocity east, m/s (for Glide).</param>
     public sealed record Static(string Name, string Type, int Coalition, double X, double Z, double HeadingRad, bool Dead = false,
-        double Damage = 0, bool Drive = false, double Vx = 0, double Vz = 0);
+        double Damage = 0, bool Glide = false, double Vx = 0, double Vz = 0);
 
     /// <summary>Places/moves/removes the statics so DCS shows exactly this list.</summary>
     public static string Statics(IEnumerable<Static> list)
@@ -652,7 +755,7 @@ return "ok"
             sb.Append('{').Append(Str(s.Name)).Append(',').Append(Str(s.Type)).Append(',').Append(s.Coalition)
               .Append(',').Append(N(s.X)).Append(',').Append(N(s.Z)).Append(',').Append(N(s.HeadingRad))
               .Append(',').Append(s.Dead ? "true" : "false").Append(',').Append(N(s.Damage))
-              .Append(',').Append(s.Drive ? "true" : "false").Append(',').Append(N(s.Vx)).Append(',').Append(N(s.Vz)).Append('}');
+              .Append(',').Append(s.Glide ? "true" : "false").Append(',').Append(N(s.Vx)).Append(',').Append(N(s.Vz)).Append('}');
             first = false;
         }
         return sb.Append("})").ToString();
@@ -689,6 +792,14 @@ return "ok"
                 $"{{{Str(s.Key)},{s.Kind},{Str(s.Source)},{N(s.X)},{N(s.Y)},{N(s.Z)},{s.Code}}}"))).Append("}) ");
         return sb.Append("return 0").ToString();
     }
+
+    /// <summary>An IR strobe for <see cref="Strobes"/>. Source: the copy wearing it ("" = lying on the ground).</summary>
+    public sealed record StrobeInfo(string Key, string Source, double X, double Z, double Agl);
+
+    /// <summary>Blinks exactly these IR strobes in DCS.</summary>
+    public static string Strobes(IEnumerable<StrobeInfo> list) =>
+        "if not larpSync or not larpSync.strobes then return \"noinit\" end return larpSync.strobes({" +
+        string.Join(",", list.Select(s => $"{{{Str(s.Key)},{Str(s.Source)},{N(s.X)},{N(s.Z)},{N(s.Agl)}}}")) + "})";
 
     /// <summary>An Arma marker as F10 drawing for <see cref="Marks"/>. Coalition -1 everyone, 0 neutral, 1 red, 2 blue.
     /// Kind 0 mark (1 point), 1 line, 2 circle (centre + Radius), 3 quad (4 corners). Points are DCS (x, z).</summary>

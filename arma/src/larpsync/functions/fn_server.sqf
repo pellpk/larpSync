@@ -7,7 +7,7 @@
         ["hello", "role", "name", "version"]
         ["type", "DCS type", "kind", [Arma classes], [keywords], [stand-ins]]     once per DCS type
         ["u", "id", "DCS type", side, [x,y,zASL], [dir], [up], [velocity], "name", height above ground, health 0..1,
-            landing gear 1 down .. 0 up (-1 unknown), afterburner 0..1]
+            landing gear 1 down .. 0 up (-1 unknown), afterburner 0..1, lights 1 navigation + 2 landing]
         ["gone", "id"]
         ["clear"]
         ["acre_join", ...] / ["acre_freq", ...] / ["acre_rx", ...]     pilot radio, see fn_acre.sqf
@@ -49,7 +49,7 @@ private _now = {[time, serverTime] select isMultiplayer};
 private _acre = getText (configFile >> "CfgPatches" >> "acre_main" >> "versionStr");
 private _hello = "larpSync " + getText (configFile >> "CfgPatches" >> "larpSync" >> "versionStr");
 diag_log format ["larpSync: this is %1", _hello];
-larpSync_dcs = createHashMap;                                // "app:id" -> [key, class, side, pos, dir, up, vel, name, t, agl, health, dead, gear, afterburner]
+larpSync_dcs = createHashMap;                                // "app:id" -> [key, class, side, pos, dir, up, vel, name, t, agl, health, dead, gear, afterburner, lights]
 larpSync_state = [0, []];
 larpSync_types = createHashMap;                              // DCS type -> [kind, classes, keywords, stand-ins]
 larpSync_resolved = createHashMap;                           // "DCS type|side" -> Arma class
@@ -140,7 +140,7 @@ private _forget = {                                         // drop everything o
 };
 
 private _apps = 0;
-private _nextPub = 0; private _nextSend = 0; private _nextStatus = 0; private _nextFast = 0; private _nextFastMan = 0;
+private _nextPub = 0; private _nextSend = 0; private _nextStatus = 0; private _nextFast = 0; private _nextCombat = 0;
 larpSync_movers = [];                                        // [vehicle, id, kind, side, class] for the fast updates
 larpSync_walkers = [];                                       // same for infantry on foot
 
@@ -156,10 +156,10 @@ while {true} do {
         if (_a isEqualTo []) then {continue};
         switch (_a select 0) do {
             case "u": {
-                _a params ["", "_id", "_type", "_side", "_pos", "_dir", "_up", "_vel", ["_name", ""], ["_agl", 1000], ["_life", 1], ["_gear", -1], ["_ab", 0]];
+                _a params ["", "_id", "_type", "_side", "_pos", "_dir", "_up", "_vel", ["_name", ""], ["_agl", 1000], ["_life", 1], ["_gear", -1], ["_ab", 0], ["_lights", 0]];
                 private _k = format ["%1:%2", _app, _id];
                 if ((larpSync_dcs getOrDefault [_k, []]) param [11, false]) then {continue};     // already a wreck
-                larpSync_dcs set [_k, [_k, [_type, _side] call _resolve, _side, _pos, _dir, _up, _vel, _name, call _now, _agl, _life, false, _gear, _ab]];
+                larpSync_dcs set [_k, [_k, [_type, _side] call _resolve, _side, _pos, _dir, _up, _vel, _name, call _now, _agl, _life, false, _gear, _ab, _lights]];
             };
             case "type": {
                 _a params ["", "_type", ["_kind", "plane"], ["_exact", []], ["_keys", []], ["_stand", []]];
@@ -206,8 +206,12 @@ while {true} do {
         larpSync_state = [_t, values larpSync_dcs];
         ["tick"] call larpSync_fnc_acre;
     };
-    ["tick"] call larpSync_fnc_combat;
-    ["tick"] call larpSync_fnc_world;
+    if (time > _nextCombat) then {
+        _nextCombat = time + 0.05;
+        ["tick"] call larpSync_fnc_combat;
+        ["tick"] call larpSync_fnc_world;
+    };
+    ["lasers"] call larpSync_fnc_combat;
 
     // ---- how many apps are connected
     if (time > _nextStatus) then {
@@ -292,25 +296,18 @@ while {true} do {
         "larpSync" callExtension ["send", [["tick", _t, _sent]]];
     };
 
-    // ---- moving ground vehicles 10 times a second in between, so DCS doesn't see them jump once a second
+    // ---- moving ground vehicles and infantry 30 times a second in between
     if (_apps > 0 && {time > _nextFast}) then {
-        _nextFast = time + 0.1;
+        _nextFast = (_nextFast + 1 / 30) max (time - 0.03);
         {
             _x params ["_v", "_id", "_kind", "_side", "_cls"];
-            if (!alive _v || {abs speed _v < 2}) then {continue};
-            "larpSync" callExtension ["send", [["af", _id, _kind, _side, getPosASL _v, getDir _v, _cls, "", false, false, velocity _v]]];
-        } forEach larpSync_movers;
+            // once more when it stops, so DCS stops it there too and doesn't wait for the next full update
+            private _moving = vectorMagnitude (velocity _v) > ([0.5, 0.2] select (_kind == "man"));
+            if (!alive _v || {_kind == "man" && {vehicle _v != _v}} || {!_moving && {!(_v getVariable ["larpSync_moving", false])}}) then {continue};
+            _v setVariable ["larpSync_moving", _moving];
+            "larpSync" callExtension ["send", [["af", _id, _kind, _side, getPosASL _v, getDir _v, _cls, "", false, false, [[0, 0, 0], velocity _v] select _moving]]];
+        } forEach (larpSync_movers + larpSync_walkers);
     };
 
-    // ---- moving infantry twice a second
-    if (_apps > 0 && {time > _nextFastMan}) then {
-        _nextFastMan = time + 0.5;
-        {
-            _x params ["_v", "_id", "_kind", "_side", "_cls"];
-            if (!alive _v || {vehicle _v != _v} || {abs speed _v < 1}) then {continue};
-            "larpSync" callExtension ["send", [["af", _id, _kind, _side, getPosASL _v, getDir _v, _cls, "", false, false, velocity _v]]];
-        } forEach larpSync_walkers;
-    };
-
-    sleep 0.05;
+    sleep 0.01;
 };

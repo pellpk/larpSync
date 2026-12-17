@@ -4,7 +4,8 @@
     Called as [mode, args] call larpSync_fnc_combat. Modes:
         "init"     every machine, postInit: explosion reporting; server: receives reports from players
         "msg"      server: a line from an app  [app, array]
-        "tick"     server: every server loop (~20 times a second)
+        "tick"     server: 20 times a second
+        "lasers"   server: every server loop
         "draw"     players: every frame, shows DCS weapons in flight and guns firing
         "proxy"    players: a DCS unit model was just created  [key, object]
         "report"   any machine -> server: ["boom", [pos ASL, power kg]], ["hit", [DCS key, power kg]] or ["kill", [DCS key]]
@@ -25,6 +26,7 @@
         ["hitd", "DCS unit id", power kg]                               hits on a DCS aircraft
         ["kill", "DCS unit id"]                                         Arma destroyed a DCS ground unit / soldier
         ["lz", [["key", 0 laser / 1 IR, [origin ASL], [point ASL], code, larpSync id of the user], ...]]
+        ["st", [["key", larpSync id of who wears it (-1 nobody), x, y, height above ground], ...]]   IR strobes
         ["smoke", [x, y, z ASL], colour]                                0 green, 1 red, 2 white, 3 orange, 4 blue
 */
 params ["_mode", ["_args", []]];
@@ -61,6 +63,10 @@ switch (_mode) do {
             larpSync_nextHits = 0;
             larpSync_nextScan = 0;
             larpSync_nextSmoke = 0;
+            larpSync_strobes = [];
+            larpSync_nextStrobeScan = 0;
+            larpSync_nextStrobe = 0;
+            larpSync_strobesSent = [];
             larpSync_lzSent = false;
             larpSync_dcsBlasts = [];                 // [time, pos ASL, radius m] of DCS weapons that went off here (last 30 s)
             larpSync_strafe = [];                    // [time, pos ASL, forward] of DCS aircraft firing their gun (last 10 s)
@@ -269,9 +275,56 @@ switch (_mode) do {
             if (isMultiplayer) then {publicVariable "larpSync_wstate"};
         };
 
-        // ---- laser designators and IR pointers -> DCS (20 times a second, so a moving beam follows smoothly)
+        // ---- IR strobes (ACE's on a shoulder or vehicle, thrown IR grenades, NVG markers) -> DCS
+        if (time > larpSync_nextStrobeScan) then {
+            larpSync_nextStrobeScan = time + 2;
+            larpSync_strobes = [];
+            {
+                if (isClass (configFile >> (_x select 0) >> (_x select 1))) then {larpSync_strobes append (allMissionObjects (_x select 1))};
+            } forEach [["CfgVehicles", "ACE_IR_Strobe_Effect"], ["CfgVehicles", "NVG_TargetBase"], ["CfgAmmo", "IRStrobeBase"]];
+        };
+        if (time > larpSync_nextStrobe) then {
+            larpSync_nextStrobe = time + 0.25;
+            private _list = [];
+            {
+                if (isNull _x || {count _list >= 60}) then {continue};
+                private _on = attachedTo _x;
+                private _p = getPosASL _x;
+                private _id = [vehicle _on getVariable ["larpSync_id", -1], -1] select (isNull _on);
+                _list pushBack [netId _x + str (_forEachIndex), _id, (round ((_p select 0) * 10)) / 10, (round ((_p select 1) * 10)) / 10,
+                    (round (((_p select 2) - (getTerrainHeightASL _p)) * 10)) / 10];
+            } forEach larpSync_strobes;
+            if (_list isNotEqualTo larpSync_strobesSent) then {
+                larpSync_strobesSent = _list;
+                "larpSync" callExtension ["send", [["st", _list]]];
+            };
+        };
+
+        // ---- smoke grenades/shells -> DCS smoke markers (each one once)
+        if (time > larpSync_nextSmoke) then {
+            larpSync_nextSmoke = time + 2;
+            {
+                if !(_x getVariable ["larpSync_sent", false]) then {
+                    _x setVariable ["larpSync_sent", true];
+                    if (_x getVariable ["larpSync_dcs", false]) then {continue};
+                    private _c = toLower typeOf _x;
+                    private _colour = switch (true) do {
+                        case ("green" in _c): {0};
+                        case ("red" in _c): {1};
+                        case ("orange" in _c || {"yellow" in _c}): {3};
+                        case ("blue" in _c || {"purple" in _c}): {4};
+                        default {2};
+                    };
+                    "larpSync" callExtension ["send", [["smoke", getPosASL _x, _colour]]];
+                };
+            } forEach (allMissionObjects "SmokeShell");
+        };
+    };
+
+    case "lasers": {
+        // ---- laser designators and IR pointers -> DCS (30 times a second, so a moving beam follows smoothly)
         if (time > larpSync_nextScan) then {
-            larpSync_nextScan = time + 0.05;
+            larpSync_nextScan = (larpSync_nextScan + 1 / 30) max (time - 0.03);
             private _list = [];
             private _ace = isClass (configFile >> "CfgPatches" >> "ace_laser");
             {
@@ -298,9 +351,8 @@ switch (_mode) do {
                     private _to = _from vectorAdd ((_u weaponDirection (currentWeapon _u)) vectorMultiply 3000);
                     private _hit = lineIntersectsSurfaces [_from, _to, _u, vehicle _u, true, 1, "VIEW", "FIRE"];
                     private _pt = if (_hit isEqualTo []) then {terrainIntersectAtASL [_from, _to]} else {(_hit select 0) select 0};
-                    if !(_pt isEqualTo [0, 0, 0]) then {
-                        _list pushBack [format ["I%1", netId _u], 1, _from, _pt, 0, (vehicle _u) getVariable ["larpSync_id", -1]];
-                    };
+                    if (_pt isEqualTo [0, 0, 0]) then {_pt = _to};         // pointed at the sky
+                    _list pushBack [format ["I%1", netId _u], 1, _from, _pt, 0, (vehicle _u) getVariable ["larpSync_id", -1]];
                 };
             } forEach allUnits;
             {
@@ -329,26 +381,6 @@ switch (_mode) do {
                 "larpSync" callExtension ["send", [["lz", _list]]];
             };
             larpSync_lzSent = _list isNotEqualTo [];
-        };
-
-        // ---- smoke grenades/shells -> DCS smoke markers (each one once)
-        if (time > larpSync_nextSmoke) then {
-            larpSync_nextSmoke = time + 2;
-            {
-                if !(_x getVariable ["larpSync_sent", false]) then {
-                    _x setVariable ["larpSync_sent", true];
-                    if (_x getVariable ["larpSync_dcs", false]) then {continue};
-                    private _c = toLower typeOf _x;
-                    private _colour = switch (true) do {
-                        case ("green" in _c): {0};
-                        case ("red" in _c): {1};
-                        case ("orange" in _c || {"yellow" in _c}): {3};
-                        case ("blue" in _c || {"purple" in _c}): {4};
-                        default {2};
-                    };
-                    "larpSync" callExtension ["send", [["smoke", getPosASL _x, _colour]]];
-                };
-            } forEach (allMissionObjects "SmokeShell");
         };
     };
 

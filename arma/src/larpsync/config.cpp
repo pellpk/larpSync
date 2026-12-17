@@ -2,8 +2,8 @@ class CfgPatches {
     class larpSync {
         name = "larpSync";
         author = "rakostar";
-        versionStr = "0.8.1";                  // sent to the apps in "hello": change it with every Workshop update
-        version = 0.81;
+        versionStr = "0.9.0";                  // sent to the apps in "hello": change it with every Workshop update
+        version = 0.9;
         units[] = {};
         weapons[] = {};
         requiredVersion = 2.16;

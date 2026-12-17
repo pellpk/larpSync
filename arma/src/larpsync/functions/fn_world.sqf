@@ -81,7 +81,11 @@ switch (_mode) do {
                     if (isNil "_id") then {larpSync_objId = larpSync_objId + 1; _id = larpSync_objId; _x setVariable ["larpSync_oid", _id]};
                     _list pushBack [_id, typeOf _x, getPosASL _x, round getDir _x, alive _x];
                 };
-            } forEach (allMissionObjects "Static");
+            } forEach ((allMissionObjects "Static") + ((allMissionObjects "ThingX") select {
+                // containers and some mods' barriers are "things", but so is every crate and bit of debris
+                private _c = toLower typeOf _x;
+                (["cargo", "container", "hesco", "barrier", "sandbag", "bagfence", "bagbunker", "tent", "camonet", "cncblock"] findIf {_x in _c}) >= 0
+            }));
             if !(_list isEqualTo larpSync_objLast) then {
                 larpSync_objLast = _list;
                 "larpSync" callExtension ["send", [["os", _list]]];

@@ -89,7 +89,7 @@ switch (_mode) do {
 
         {
             private _key = _x;
-            _y params ["_k", "_cls", "_side", "_pos", "_dir", "_up", "_vel", "_name", "_t", ["_agl", 1000], ["_life", 1], ["_dead", false], ["_gear", -1], ["_ab", 0]];
+            _y params ["_k", "_cls", "_side", "_pos", "_dir", "_up", "_vel", "_name", "_t", ["_agl", 1000], ["_life", 1], ["_dead", false], ["_gear", -1], ["_ab", 0], ["_lights", 0]];
             private _e = larpSync_units getOrDefault [_key, []];
             private _air = _cls isKindOf "Air";
             private _man = _cls isKindOf "CAManBase";
@@ -102,7 +102,7 @@ switch (_mode) do {
                 if (_man) then {
                     _o = _grp createUnit [_cls, ASLToAGL _pos, [], 0, "CAN_COLLIDE"];
                 } else {
-                    _o = createVehicle [_cls, ASLToAGL _pos, [], 0, ["CAN_COLLIDE", "FLY"] select _air];
+                    _o = createVehicle [_cls, ASLToAGL _pos, [], 0, ["CAN_COLLIDE", "FLY"] select (_air && {_agl > 3})];   // on the ground: gear already down
                     _o lock 2;
                     createVehicleCrew _o;
                     (crew _o) joinSilent _grp;
@@ -119,12 +119,15 @@ switch (_mode) do {
                     private _u = _x;
                     _u setVariable ["larpSync_proxy", true, true];
                     if (_u != _o) then {_u allowDamage false};
-                    {_u disableAI _x} forEach ["MOVE", "PATH", "TARGET", "AUTOTARGET", "AUTOCOMBAT", "FSM", "ANIM", "RADIOPROTOCOL"];
+                    {_u disableAI _x} forEach ["MOVE", "PATH", "TARGET", "AUTOTARGET", "AUTOCOMBAT", "FSM", "ANIM", "RADIOPROTOCOL", "LIGHTS"];
                     _u setSpeaker "NoVoice";                  // no callouts or chat from copies of DCS units
                     _u disableConversation true;
                     _u setVariable ["BIS_noCoreConversations", true, true];
                 } forEach ([_o] + crew _o);
-                if (!_man) then {_o engineOn true};
+                if (!_man) then {
+                    _o engineOn true;
+                    _o setVehicleReportRemoteTargets false;   // what its sensors see isn't shared with the side
+                };
                 _o setVariable ["larpSync_air", _air];
                 _o addEventHandler ["HandleDamage", {
                     params ["_o", "", "_dmg", "_source", "_ammo", "_hitIndex", "_instigator", "_hitPoint"];
@@ -214,12 +217,25 @@ switch (_mode) do {
 
             // ---- landing gear follows DCS (asked again every few seconds, in case the AI pilot moved it)
             if (_air && {_gear >= 0} && {!isNull driver _o}) then {
-                private _down = _gear > 0.5;
+                // start moving it as soon as DCS does, not when DCS is halfway
+                private _last = _o getVariable ["larpSync_gearLast", _gear];
+                private _down = _o getVariable ["larpSync_gearDown", _gear > 0.5];
+                if (_gear > 0.95 || {_gear > _last + 0.01}) then {_down = true};
+                if (_gear < 0.05 || {_gear < _last - 0.01}) then {_down = false};
+                _o setVariable ["larpSync_gearLast", _gear];
                 if (_down isNotEqualTo (_o getVariable ["larpSync_gearDown", !_down]) || {time > (_o getVariable ["larpSync_gearAt", 0])}) then {
                     _o setVariable ["larpSync_gearDown", _down];
                     _o setVariable ["larpSync_gearAt", time + 4];
                     (driver _o) action [["LandGearUp", "LandGear"] select _down, _o];
                 };
+            };
+
+            // ---- lights follow DCS
+            if (_air && {_lights != (_o getVariable ["larpSync_lights", -1]) || {time > (_o getVariable ["larpSync_lightsAt", 0])}}) then {
+                _o setVariable ["larpSync_lights", _lights];
+                _o setVariable ["larpSync_lightsAt", time + 2];
+                _o setCollisionLight ((_lights mod 2) == 1);
+                _o setPilotLight (_lights >= 2);
             };
 
             // ---- afterburner follows DCS: full throttle lights it on Arma jets that have one

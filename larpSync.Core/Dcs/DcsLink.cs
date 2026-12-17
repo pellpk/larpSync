@@ -18,9 +18,10 @@ public sealed record DcsStatic(string Name, string Type, double Lat, double Lon,
 /// <param name="Life">0..1, how much health it has left.</param>
 /// <param name="Gear">Planes: landing gear 1 down .. 0 up, -1 unknown.</param>
 /// <param name="Afterburner">Planes: afterburner flame 0 off .. 1 full.</param>
+/// <param name="Lights">Aircraft: 1 navigation/strobe lights on, 2 taxi/landing lights on, 3 both.</param>
 public sealed record DcsUnit(string Id, string Type, int Coalition, string Kind, double Lat, double Lon, double Alt, double Agl,
     (double X, double Y, double Z) Forward, (double X, double Y, double Z) Up, (double X, double Y, double Z) Velocity, string Name,
-    double Life = 1, double Gear = -1, double Afterburner = 0);
+    double Life = 1, double Gear = -1, double Afterburner = 0, int Lights = 0);
 
 /// <summary>A DCS weapon in flight. Category: 1 missile, 2 rocket, 3 bomb.</summary>
 public sealed record DcsWeapon(string Id, string Type, int Category, double Lat, double Lon, double Alt,
@@ -98,7 +99,8 @@ public sealed class DcsLink : IDisposable
             double D(int i) => u[i].ValueKind == JsonValueKind.Number ? u[i].GetDouble() : 0;
             list.Add(new DcsUnit(u[0].GetString() ?? "", u[1].GetString() ?? "", (int)D(2), u[3].GetString() ?? "car",
                 D(4), D(5), D(6), D(7), (D(8), D(9), D(10)), (D(11), D(12), D(13)), (D(14), D(15), D(16)), u[17].GetString() ?? "",
-                u.GetArrayLength() > 18 ? D(18) : 1, u.GetArrayLength() > 19 ? D(19) : -1, u.GetArrayLength() > 20 ? D(20) : 0));
+                u.GetArrayLength() > 18 ? D(18) : 1, u.GetArrayLength() > 19 ? D(19) : -1, u.GetArrayLength() > 20 ? D(20) : 0,
+                u.GetArrayLength() > 21 ? (int)D(21) : 0));
         }
         return list;
     }
@@ -137,6 +139,9 @@ public sealed class DcsLink : IDisposable
         IReadOnlyList<DcsLua.SmokeInfo> smoke, IReadOnlyList<DcsLua.SpotInfo>? spots, CancellationToken ct = default,
         IReadOnlyList<string>? kills = null) =>
         CallAsync(DcsLua.Combat(booms, hits, smoke, spots, kills), ct);
+
+    /// <summary>Blinks exactly these IR strobes.</summary>
+    public Task SetStrobesAsync(IEnumerable<DcsLua.StrobeInfo> strobes, CancellationToken ct = default) => CallAsync(DcsLua.Strobes(strobes), ct);
 
     /// <summary>Makes the F10 map show exactly these Arma markers.</summary>
     public Task SetMarksAsync(IEnumerable<DcsLua.MarkDraw> marks, CancellationToken ct = default) => CallAsync(DcsLua.Marks(marks), ct);
