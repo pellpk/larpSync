@@ -15,8 +15,6 @@ hypothetically it could work with other maps, assuming DCS has a DLC map with th
 </p>
 <img src="docs/images/updater.png" width="300" alt="Update larpSync">
 
-<sub>yes... i know rsync is the name of another tool... i just thought itd be funny... :(<sub>
-
 ## What is this mod?
 this mod pretty much merges the two games xD
 
@@ -72,8 +70,8 @@ Needs [This Mod on all clients and the server.](https://steamcommunity.com/share
 - no visible (non ir/sparkle) lasers in DCS
 
 ## Contributing
-i wont lie to you, everything under larpSync.Core is a mess of spaghetti code and claude, i barely made it work lmfao
-please do contribute (do know what you're doing, i will deny "claude do dis plz" requests), and i will not accept PRs that make the code worse, and i will not accept PRs that are not tested and working
+i wont lie to you, everything under larpSync.Core is a mess of my spaghetti code and claude, i barely made it work lmfao - sorry if its perma unreadable
+please do contribute (do know what you're doing, i will deny "claude do dis plz" requests), and i will not accept PRs that are not tested and working
 
 Send your log in issues please!
 
