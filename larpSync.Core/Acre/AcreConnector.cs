@@ -7,63 +7,36 @@ using larpSync.Core.Dcs;
 
 namespace larpSync.Core;
 
-/// <summary>Settings for <see cref="AcreConnector"/>.</summary>
 public sealed class AcreSettings
 {
     public string ArmaHost { get; set; } = "127.0.0.1";
     public int ArmaPort { get; set; } = 50150;
     public string ArmaKey { get; set; } = "";
-    /// <summary>
-    /// Your DCS player name: the Arma server finds your aircraft by it. Leave empty to read it from DCS on
-    /// this PC: from the larpSync DCS hook (singleplayer and multiplayer), else from DCS-gRPC (singleplayer).
-    /// </summary>
+    // if its empty we read it from dcs
     public string PilotName { get; set; } = "";
-    /// <summary>DCS's Saved Games folder, where the hook writes larpSync\status.json. Null = find it.</summary>
+    // if its null we find it ourselves
     public string? DcsSavedGames { get; set; }
-    /// <summary>Where to ask DCS-gRPC for the pilot name when there's no hook file.</summary>
+    // grab the pilot name from here if the hook isnt running
     public string DcsHost { get; set; } = "127.0.0.1";
     public int DcsPort { get; set; } = 50051;
-    /// <summary>
-    /// Follow your cockpit radios (frequency, volume, selected radio, the aircraft's own mic switch) through the
-    /// larpSync copy of SRS's export script. When DCS isn't sending them, the frequencies below are used.
-    /// </summary>
+    // copy the cockpit radios
     public bool UseCockpitRadios { get; set; } = true;
-    /// <summary>Starting frequencies of radios 1-6 in MHz (30-512).</summary>
+    // radios 1 to 6 (30 to 512 MHz)
     public double[] FrequenciesMHz { get; set; } = { 60, 61, 62, 63, 64, 65 };
-    /// <summary>Play radio beeps: keying, unkeying, and someone starting and stopping on your radios.</summary>
     public bool Beeps { get; set; } = true;
 }
 
-/// <summary>One of the pilot's six radios.</summary>
-/// <param name="Ready">The Arma server has handed out this radio (ACRE gives it a real radio id).</param>
-/// <param name="Volume">0..1.</param>
-/// <param name="Ear">-1 left, 0 both, 1 right.</param>
-/// <param name="Receiving">Someone is talking on it right now.</param>
-/// <param name="Signal">0..1 strength of what's coming in (0 when nothing is).</param>
-/// <param name="Name">The cockpit radio it follows (e.g. "AN/ARC-164"), "" when tuned by hand.</param>
-/// <param name="Usable">False when the cockpit radio is off, missing, or outside ACRE's 30-512 MHz (HF, SATCOM...).</param>
-/// <param name="Speaker">Who's talking on it right now ("" if nobody).</param>
+// volume and signal go from 0 to 1, ear is -1 left, 0 both, 1 right
 public sealed record AcreRadio(int Number, bool Ready, double FrequencyMHz, double Volume, int Ear,
     bool Receiving, double Signal, string Name, bool Usable, string Speaker);
 
-/// <summary>A snapshot of <see cref="AcreConnector"/>'s state, sent with every change.</summary>
-/// <param name="Dcs">Connected when the Arma server found your aircraft (from the DCS sync).</param>
-/// <param name="Transmitting">0 = not transmitting, else the radio number.</param>
-/// <param name="Speakers">Names of the people you can hear right now.</param>
-/// <param name="Cockpit">True while the radios follow your cockpit (DCS is sending them).</param>
-/// <param name="Selected">The radio your cockpit has selected (1-6, 0 if unknown).</param>
+// selected and transmitting are radio numbers, 0 is none
 public sealed record AcreStatus(
     LinkState Arma, LinkState TeamSpeak, LinkState Dcs, string Detail,
     string PilotName, string Aircraft, IReadOnlyList<AcreRadio> Radios,
     int Transmitting, IReadOnlyList<string> Speakers, bool Cockpit, int Selected);
 
-/// <summary>
-/// The DCS pilot's radio link into ACRE2 through TeamSpeak. It plays the part Arma normally plays for the ACRE
-/// TeamSpeak plugin on this PC, and the Arma server gives the pilot a hidden stand-in carrying six PRC-117F
-/// radios that follows the pilot's DCS aircraft. Needs TeamSpeak with the ACRE2 plugin, in the same TeamSpeak
-/// channel as the Arma players, and Arma NOT running on this PC. Keeps reconnecting until <see cref="StopAsync"/>.
-/// Events come on a background thread: use Dispatcher.Invoke in WPF.
-/// </summary>
+// pretends to be arma so the acre teamspeak plugin works without it (so you cant have arma open on the same pc)
 public sealed class AcreConnector : IAsyncDisposable
 {
     private readonly AcreSettings _s;
@@ -73,9 +46,8 @@ public sealed class AcreConnector : IAsyncDisposable
     private Task? _task;
     private readonly object _lock = new();
 
-    // what the Arma server told us
+    // what the arma server told us
     private string _proxyNetId = "";
-    /// <summary>How many radios a pilot has.</summary>
     public const int RadioCount = 6;
     private readonly string[] _radioIds = Enumerable.Repeat("", RadioCount).ToArray();
     private bool _found;
@@ -85,13 +57,12 @@ public sealed class AcreConnector : IAsyncDisposable
     private string[] _channel = { "", "", "" };
     private string _channelSent = "";
 
-    // the pilot's radios
     private readonly double[] _freq = new double[RadioCount];
     private readonly double[] _volume = Enumerable.Repeat(1.0, RadioCount).ToArray();
     private readonly int[] _ear = new int[RadioCount];
     private int _transmitting;
 
-    // cockpit radios (SRS export)
+    // cockpit radios
     private readonly CockpitRadios _cockpit = new();
     private bool _cockpitActive;
     private int _selected;
@@ -104,12 +75,12 @@ public sealed class AcreConnector : IAsyncDisposable
     private int _lastFlares = -1, _lastChaff = -1;
     private DateTime _nextGrpc = DateTime.MinValue;
 
-    // TeamSpeak
+    // teamspeak
     private int _myTsId = -1;
-    private readonly ConcurrentDictionary<int, string> _tsClients = new();   // TS id -> netId (other ACRE players)
+    private readonly ConcurrentDictionary<int, string> _tsClients = new(); // teamspeak id to acre id
     private readonly ConcurrentDictionary<int, Speaker> _speakers = new();
     private readonly Dictionary<int, bool> _muted = new();
-    private readonly HashSet<int> _receivingBefore = new();   // radios (0-5) that had someone on them last time
+    private readonly HashSet<int> _receivingBefore = new(); // radios someone was talking on last time
 
     private sealed class Speaker
     {
@@ -123,9 +94,7 @@ public sealed class AcreConnector : IAsyncDisposable
     private string _armaDetail = "", _tsDetail = "";
     private AcreStatus? _last;
 
-    /// <summary>Raised whenever anything in <see cref="Status"/> changes.</summary>
     public event Action<AcreStatus>? StatusChanged;
-    /// <summary>A human-readable log line (already timestamped).</summary>
     public event Action<string>? Log;
 
     public AcreStatus Status => _last ?? BuildStatus();
@@ -143,9 +112,9 @@ public sealed class AcreConnector : IAsyncDisposable
         _ts.Disconnected += _ => { };
     }
 
-    // ------------------------------------------------------------------ public controls
+    // stuff the app calls
 
-    /// <summary>Starts connecting (returns straight away). Reconnects by itself every few seconds.</summary>
+    // connect, and keep reconnecting if it drops
     public Task StartAsync()
     {
         if (Running) return Task.CompletedTask;
@@ -156,10 +125,9 @@ public sealed class AcreConnector : IAsyncDisposable
         return Task.CompletedTask;
     }
 
-    /// <summary>Stops transmitting, disconnects from TeamSpeak and Arma (Arma removes the stand-in).</summary>
     public async Task StopAsync()
     {
-        // never throws: this runs from Disconnect and window closing, where an exception takes the whole app down
+        // if this throws, the app crashes when you disconnect
         try { StopTransmit(); } catch { }
         _cts?.Cancel();
         if (_task != null) { try { await _task; } catch { } }
@@ -173,10 +141,7 @@ public sealed class AcreConnector : IAsyncDisposable
 
     public async ValueTask DisposeAsync() => await StopAsync();
 
-    /// <summary>
-    /// Changes the pilot name while connected ("" = read it from DCS again). The Arma server picks it up within a few
-    /// seconds and renames the jet.
-    /// </summary>
+    // leave empty to use the dcs name again
     public void SetPilotName(string name)
     {
         _s.PilotName = (name ?? "").Trim();
@@ -189,26 +154,22 @@ public sealed class AcreConnector : IAsyncDisposable
         }
     }
 
-    /// <summary>Tunes radio 1-6 (MHz, 30-512). Ignored while the radios follow the cockpit.</summary>
     public void SetFrequency(int radio, double mhz)
     {
         int i = Index(radio);
-        if (_cockpitActive) return;           // the cockpit is tuning the radios
+        if (_cockpitActive) return;
         _freq[i] = Math.Clamp(mhz, 30, 512);
         if (_arma.Connected) TrySend("acre_freq", i + 1, _freq[i]);
         Publish();
     }
 
-    /// <summary>Volume of radio 1-6, 0..1.</summary>
+    // 0 to 1
     public void SetVolume(int radio, double volume) { _volume[Index(radio)] = Math.Clamp(volume, 0, 1); Publish(); }
 
-    /// <summary>Which ear radio 1-6 plays in: -1 left, 0 both, 1 right.</summary>
+    // -1 left, 0 both, 1 right
     public void SetEar(int radio, int ear) { _ear[Index(radio)] = Math.Sign(ear); Publish(); }
 
-    /// <summary>
-    /// Push-to-talk down on radio 1-6. Returns false (and does nothing) if that radio isn't ready yet or
-    /// TeamSpeak isn't connected.
-    /// </summary>
+    // returns false if the radio isnt ready
     public bool StartTransmit(int radio)
     {
         int i = Index(radio);
@@ -221,7 +182,6 @@ public sealed class AcreConnector : IAsyncDisposable
         return true;
     }
 
-    /// <summary>Push-to-talk released.</summary>
     public void StopTransmit()
     {
         if (_transmitting == 0) return;
@@ -234,10 +194,10 @@ public sealed class AcreConnector : IAsyncDisposable
 
     private static int Index(int radio) => Math.Clamp(radio, 1, RadioCount) - 1;
 
-    // a radio's volume as the pilot hears it: larpSync's slider times the cockpit's own knob
+    // app slider times the cockpit knob
     private double RadioVolume(int i) => _volume[i] * (_cockpitActive ? _cockpitVolume[i] : 1);
 
-    // ------------------------------------------------------------------ main loop
+    // main loop, kinda shitty ngl, does way too much
 
     private async Task RunAsync(CancellationToken ct)
     {
@@ -273,12 +233,12 @@ public sealed class AcreConnector : IAsyncDisposable
                 var hook = HookStatus.Read(_s.DcsSavedGames);
                 if (hook is { IsCurrent: true })
                 {
-                    // in singleplayer the hook's name is the DCS profile name, not the aircraft's callsign: let DCS-gRPC answer
+                    // in singleplayer the hook gives the wrong name, so get it from grpc
                     if (_s.PilotName.Trim() == "" && hook.UnitId != "" && hook.Name != "" && hook.Name != _pilot) { Say($"Pilot name is now {hook.Name}"); _pilot = hook.Name; }
                     _unitId = hook.UnitId;
                 }
                 else _unitId = "";
-                // singleplayer has no multiplayer slot, so the hook can't say which unit we're in: ask DCS itself
+                // no slots in singleplayer, so ask dcs what we're flying
                 if (_unitId == "" && now >= _nextGrpc)
                 {
                     _nextGrpc = now.AddSeconds(10);
@@ -297,8 +257,7 @@ public sealed class AcreConnector : IAsyncDisposable
                 var channel = string.Join(",", _channel);
                 if (_channel[2] != "" && channel != _channelSent)
                 {
-                    // the same message Arma's ACRE sends: the plugin moves us into the Arma players' channel
-                    // (and back to where we were when we disconnect)
+                    // move us into the arma players' channel (it moves us back when we disconnect)
                     _channelSent = channel;
                     _ts.Send("setTs3ChannelDetails", _channel[0], _channel[1], _channel[2]);
                     Say("Asked TeamSpeak to move into the Arma server's channel");
@@ -356,7 +315,7 @@ public sealed class AcreConnector : IAsyncDisposable
         }
     }
 
-    /// <summary>The DCS unit id and callsign of the player's aircraft, asked over DCS-gRPC ("" when it can't tell).</summary>
+    // grab the player's unit id and callsign
     private async Task<(string Id, string Name)> PlayerFromDcsAsync(CancellationToken ct)
     {
         try
@@ -401,7 +360,7 @@ public sealed class AcreConnector : IAsyncDisposable
             lock (_muted) _muted.Clear();
             _ts.Send("setSoundSystemMasterOverride", 0);
             _receivingBefore.Clear();
-            RadioBeeps.Load(_ts);                    // ACRE's radio beeps, handed to the plugin like Arma does
+            RadioBeeps.Load(_ts);
             _ts.Send("updateSelf", 0, 0, 0, 0, 1, 0, 0);
             Say("Connected to the ACRE TeamSpeak plugin");
         }
@@ -422,7 +381,7 @@ public sealed class AcreConnector : IAsyncDisposable
         try { _arma.Send(values); } catch { }
     }
 
-    // ------------------------------------------------------------------ cockpit radios (SRS export)
+    // cockpit radios
 
     private void OnCockpit(CockpitInfo c)
     {
@@ -433,7 +392,7 @@ public sealed class AcreConnector : IAsyncDisposable
         _selected = c.Selected;
         for (int i = 0; i < RadioCount; i++)
         {
-            var r = i + 1 < c.Radios.Count ? c.Radios[i + 1] : null;   // SRS radio 0 is the intercom
+            var r = i + 1 < c.Radios.Count ? c.Radios[i + 1] : null; // radio 0 is the intercom
             _names[i] = r == null || r.Off ? "" : r.Name;
             _usable[i] = r is { UsableInAcre: true };
             _cockpitVolume[i] = r?.Volume ?? 1;
@@ -443,7 +402,7 @@ public sealed class AcreConnector : IAsyncDisposable
                 if (_arma.Connected) TrySend("acre_freq", i + 1, _freq[i]);
             }
         }
-        // countermeasures: when the count drops, the Arma copy of the jet drops them too
+        // did we use any? drop them in arma too
         if (c.Flares >= 0 && c.Chaff >= 0)
         {
             int flares = _lastFlares > c.Flares ? _lastFlares - c.Flares : 0;
@@ -453,7 +412,7 @@ public sealed class AcreConnector : IAsyncDisposable
             _lastChaff = c.Chaff;
         }
 
-        // the aircraft's own mic switch transmits on the selected radio
+        // mic switch on the stick
         if (c.CockpitPtt)
         {
             if (c.Ptt && !_cockpitTx) _cockpitTx = StartTransmit(c.Selected);
@@ -463,7 +422,6 @@ public sealed class AcreConnector : IAsyncDisposable
         Publish();
     }
 
-    // back to hand-tuned radios
     private void CockpitStopped()
     {
         _cockpitActive = false;
@@ -473,7 +431,7 @@ public sealed class AcreConnector : IAsyncDisposable
         if (_cockpitTx) { _cockpitTx = false; StopTransmit(); }
     }
 
-    // ------------------------------------------------------------------ Arma server messages
+    // messages from arma
 
     private void OnArmaLine(object?[] a)
     {
@@ -520,7 +478,7 @@ public sealed class AcreConnector : IAsyncDisposable
         }
     }
 
-    // ------------------------------------------------------------------ TeamSpeak plugin messages
+    // messages from teamspeak
 
     private void OnTsMessage(string name, string[] p)
     {
@@ -531,7 +489,7 @@ public sealed class AcreConnector : IAsyncDisposable
                 else _tsClients[id] = p[1];
                 break;
             case "remoteStartSpeaking" when p.Length >= 4 && int.TryParse(p[0], out var sid):
-                // tsId, language, netId, type (0 direct, 1 radio...), radioId
+                // tsId, language, netId, type (1 is radio), radioId
                 if (sid == _myTsId) break;
                 _tsClients[sid] = p[2];
                 _speakers[sid] = new Speaker
@@ -547,10 +505,7 @@ public sealed class AcreConnector : IAsyncDisposable
         }
     }
 
-    /// <summary>
-    /// Every 100 ms: asks the Arma server which of our radios hear each radio speaker, tells the plugin how to
-    /// play them (radio effect, volume, ear) and keeps everyone else muted, like ACRE in Arma does.
-    /// </summary>
+    // work out who we can hear and mute everyone else
     private void UpdateSpeakers(DateTime now, bool fullMuteList)
     {
         var audible = new HashSet<int>();
@@ -580,7 +535,7 @@ public sealed class AcreConnector : IAsyncDisposable
             }
         }
 
-        // ACRE's clicks, per radio: someone came up on it, or went off it (not while you're talking on it yourself)
+        // click when someone starts or stops talking
         var receiving = new HashSet<int>();
         foreach (var (tsId, sp) in _speakers)
             if (audible.Contains(tsId))
@@ -599,7 +554,7 @@ public sealed class AcreConnector : IAsyncDisposable
         _receivingBefore.Clear();
         _receivingBefore.UnionWith(receiving);
 
-        // mute every other ACRE player in the channel (you're in a jet, not next to them)
+        // mute everyone else, we're in a jet
         var changes = new List<object>();
         lock (_muted)
         {
@@ -618,7 +573,7 @@ public sealed class AcreConnector : IAsyncDisposable
         if (changes.Count > 0) _ts.Send("setMuted", changes.ToArray());
     }
 
-    // ------------------------------------------------------------------ status
+    // status
 
     private AcreStatus BuildStatus()
     {

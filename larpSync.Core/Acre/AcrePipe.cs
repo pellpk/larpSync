@@ -4,29 +4,23 @@ using System.Text;
 
 namespace larpSync.Core.Acre;
 
-/// <summary>
-/// Talks to the ACRE2 TeamSpeak plugin over its two named pipes, the same way Arma's ACRE extension does.
-/// Only one program at a time can hold these pipes, so this fails while Arma with ACRE runs on the same PC.
-/// Messages look like "name:param1,param2," in both directions.
-/// </summary>
+// talks to the acre plugin in teamspeak, only one program can do it at a time
 internal sealed class AcrePipe : IDisposable
 {
-    private const string FromTs = "acre_comm_pipe_fromTS";   // the plugin writes, we read
-    private const string ToTs = "acre_comm_pipe_toTS";       // we write, the plugin reads
+    private const string FromTs = "acre_comm_pipe_fromTS"; // we read from this
+    private const string ToTs = "acre_comm_pipe_toTS"; // we write to this
 
     private NamedPipeClientStream? _read;
     private NamedPipeClientStream? _write;
     private readonly BlockingCollection<string> _outbox = new();
     private CancellationTokenSource? _cts;
 
-    /// <summary>A message from the plugin: procedure name and its parameters.</summary>
     public event Action<string, string[]>? Message;
-    /// <summary>The pipe broke (TeamSpeak closed, plugin reloaded...).</summary>
     public event Action<Exception?>? Disconnected;
 
     public bool Connected => _read?.IsConnected == true && _write?.IsConnected == true;
 
-    /// <summary>Opens both pipes. Throws <see cref="TimeoutException"/> if TeamSpeak/ACRE isn't there.</summary>
+    // throws if teamspeak isnt open
     public void Connect()
     {
         Close();
@@ -56,7 +50,7 @@ internal sealed class AcrePipe : IDisposable
         new Thread(() => WriteLoop(write, ct)) { IsBackground = true, Name = "ACRE pipe write" }.Start();
     }
 
-    /// <summary>Queues "name:params" for the plugin. Parameters are joined with commas plus a trailing comma.</summary>
+    // send a message to the plugin
     public void Send(string name, params object[] args)
     {
         var sb = new StringBuilder(name).Append(':');
@@ -88,7 +82,7 @@ internal sealed class AcrePipe : IDisposable
                 if (OperatingSystem.IsWindows() && !pipe.IsMessageComplete) continue;
                 var text = Encoding.ASCII.GetString(msg.GetBuffer(), 0, (int)msg.Length).TrimEnd('\0');
                 msg.SetLength(0);
-                // a message may hold several NUL-separated messages if the plugin wrote fast
+                // could be a few messages at once, so split them
                 foreach (var one in text.Split('\0', StringSplitOptions.RemoveEmptyEntries))
                 {
                     int colon = one.IndexOf(':');
