@@ -7,56 +7,36 @@ using larpSync.Core.Sqf;
 
 namespace larpSync.Core.Arma;
 
-/// <summary>An Arma unit as the Arma server reports it (once a second for each unit, each vehicle once).</summary>
-/// <param name="Kind">"man", "car", "apc", "tank", "heli", "plane", "boat" or "static".</param>
-/// <param name="Side">0 east (red), 1 west (blue), 2 independent, 3 civilian, -1 other.</param>
-/// <param name="Dir">Direction in degrees from Arma grid north.</param>
-/// <param name="Dead">A destroyed vehicle (sent for a few minutes so DCS can show the wreck).</param>
-/// <param name="Velocity">m/s in Arma's frame (null if Arma didn't send it).</param>
+// side is 0 east, 1 west, 2 independent, 3 civilian, -1 other
 public sealed record ArmaUnit(int Id, string Kind, int Side, ArmaVec Pos, double Dir, string Type, string Name, bool IsPlayer,
     bool Dead = false, ArmaVec? Velocity = null, double Damage = 0);
 
-/// <summary>An explosion in Arma worth copying into DCS. Power in kg (DCS explosion size).</summary>
+// power is in kg
 public sealed record ArmaBoom(ArmaVec Pos, double Agl, double Power);
 
-/// <summary>A laser designator (Kind 0, Code) or IR pointer (Kind 1) in Arma. SourceId: the larpSync id of the unit/vehicle using it.</summary>
+// kind is 0 for a laser, 1 for an ir pointer
 public sealed record ArmaSpot(string Key, int Kind, ArmaVec Origin, ArmaVec Point, int Code, int SourceId);
 
-/// <summary>A DCS unit as Arma should show it: everything already in Arma's frame.</summary>
-/// <param name="Id">Any string that stays the same for this unit (the DCS unit id).</param>
-/// <param name="DcsType">The DCS type name; Arma picks the model from what <see cref="ArmaLink.SendType"/> said.</param>
-/// <param name="Side">0 east (red), 1 west (blue), 2 independent, 3 civilian.</param>
-/// <param name="Agl">Height above DCS ground in metres; under 15 m Arma puts it on Arma's own ground.</param>
-/// <param name="Life">0..1 health left (Arma shows damage smoke/fire).</param>
+// agl is height above the ground, life goes from 0 to 1
 public sealed record DcsUnitForArma(string Id, string DcsType, int Side, ArmaVec Pos, ArmaVec Dir, ArmaVec Up,
     ArmaVec Velocity, string Name, double Agl, double Life = 1, double Gear = -1, double Afterburner = 0, int Lights = 0);
 
-/// <summary>A player-placed Arma map marker (incl. cTab/BCE markers) for DCS.</summary>
-/// <param name="Side">Arma side that can see it (0 east, 1 west, 2 independent, 3 civilian), -1 everyone.</param>
-/// <param name="Kind">0 icon, 1 line, 2 ellipse, 3 rectangle.</param>
-/// <param name="Points">Icon/ellipse/rectangle: the centre [x, y]. Line: [x1, y1, x2, y2, ...].</param>
-/// <param name="SizeA">Ellipse/rectangle half-size along x (before rotating by <paramref name="Dir"/>).</param>
-/// <param name="Rgba">Marker colour, 0..1.</param>
+// kind is 0 icon, 1 line, 2 ellipse, 3 rectangle, and side -1 means everyone can see it
 public sealed record ArmaMarker(string Name, int Side, int Kind, string Text, double[] Points, double SizeA, double SizeB,
     double Dir, double[] Rgba, bool Filled);
 
-/// <summary>Arma's time and weather. Date: year, month, day, hour, minute. Fog/overcast/rain 0..1; FogBase in metres ASL.</summary>
+// date is year, month, day, hour, minute
 public sealed record ArmaEnv(int[] Date, double Overcast, double Fog, double FogDecay, double FogBase, double Rain);
 
-/// <summary>A DCS F10 map mark for Arma's map. Sides: the Arma sides that may see it.</summary>
+// sides is who can see it
 public sealed record DcsMarkForArma(int Id, int[] Sides, int Coalition, string Text, double X, double Y, string Author);
 
-/// <summary>A DCS weapon in flight, in Arma's frame. Category: 1 missile, 2 rocket, 3 bomb. Type: the DCS weapon
-/// type (announce it once with <see cref="ArmaLink.SendWeaponType"/>).</summary>
+// category is 1 missile, 2 rocket, 3 bomb
 public sealed record DcsWeaponForArma(string Id, int Category, ArmaVec Pos, ArmaVec Velocity, ArmaVec Dir, string Type = "");
 
-/// <summary>What the Arma server said when we connected.</summary>
 public sealed record ArmaHello(string AddonVersion, string World, string Mission, string AcreVersion);
 
-/// <summary>
-/// The TCP link to the larpSync extension running inside the Arma server. Messages are SQF arrays, one per line.
-/// Events are raised on a background thread: in a WPF app, use Dispatcher.Invoke before touching the UI.
-/// </summary>
+// connection to the arma server
 public sealed class ArmaLink : IAsyncDisposable
 {
     private TcpClient? _tcp;
@@ -64,44 +44,35 @@ public sealed class ArmaLink : IAsyncDisposable
     private readonly object _writeLock = new();
     private CancellationTokenSource? _cts;
 
-    /// <summary>Any line from Arma, already parsed (first element is the message name).</summary>
+    // runs for every line arma sends
     public event Action<object?[]>? LineReceived;
-    /// <summary>An ["a", ...] line: one Arma unit.</summary>
     public event Action<ArmaUnit>? UnitReceived;
-    /// <summary>A moving ground vehicle, 10 times a second between the once-a-second batches.</summary>
+    // moving vehicles get sent more often
     public event Action<ArmaUnit>? FastUnitReceived;
-    /// <summary>A ["cls", ...] line: what an Arma class is (sent once per class before its first unit).</summary>
+    // info about an arma class, only sent once
     public event Action<ArmaClassInfo>? ClassReceived;
-    /// <summary>A ["tick", ...] line: Arma finished sending a batch of units (time, count).</summary>
+    // arma is done sending units
     public event Action<double, int>? BatchFinished;
-    /// <summary>An explosion in Arma (artillery, AT, bombs...) to copy into DCS.</summary>
     public event Action<ArmaBoom>? Boom;
-    /// <summary>Gunfire hit a DCS unit's model in Arma (helicopters): DCS unit id, power in kg.</summary>
+    // dcs unit id and power in kg
     public event Action<string, double>? UnitHit;
-    /// <summary>Arma destroyed the copy of this DCS ground unit / soldier.</summary>
+    // dcs unit id
     public event Action<string>? UnitKilled;
-    /// <summary>The full current list of laser designators and IR pointers in Arma (about twice a second).</summary>
+    // this is always the full list
     public event Action<List<ArmaSpot>>? Spots;
-    /// <summary>A smoke grenade/shell in Arma: position, colour (0 green, 1 red, 2 white, 3 orange, 4 blue).</summary>
+    // colour is 0 green, 1 red, 2 white, 3 orange, 4 blue
     public event Action<ArmaVec, int>? Smoke;
-    /// <summary>All player map markers (sent when any of them changes).</summary>
+    // this is always the full list
     public event Action<List<ArmaMarker>>? Markers;
-    /// <summary>Arma's time and weather, every 10 seconds.</summary>
+    // every 10 seconds
     public event Action<ArmaEnv>? Env;
-    /// <summary>Arma said hello (version, world, mission, ACRE version).</summary>
     public event Action<ArmaHello>? Hello;
-    /// <summary>The connection dropped (or failed to read).</summary>
     public event Action<Exception?>? Disconnected;
 
     public bool Connected => _tcp?.Connected == true;
-    /// <summary>The id the extension gave this connection.</summary>
     public int AppId { get; private set; }
 
-    /// <summary>
-    /// Connects to the extension and authenticates. Throws <see cref="AuthenticationException"/> if the key is
-    /// wrong, <see cref="SocketException"/> if nothing is listening.
-    /// </summary>
-    /// <param name="role">"sync" or "acre".</param>
+    // role is either "sync" or "acre", throws if the key is wrong
     public async Task ConnectAsync(string host, int port, string key, string role, string name, CancellationToken ct = default)
     {
         await DisconnectAsync();
@@ -209,7 +180,6 @@ public sealed class ArmaLink : IAsyncDisposable
         if (!ct.IsCancellationRequested) Disconnected?.Invoke(error);
     }
 
-    /// <summary>Sends one line (an SQF array built from the values).</summary>
     public void Send(params object?[] values)
     {
         var w = _writer ?? throw new InvalidOperationException("not connected to Arma");
@@ -217,48 +187,42 @@ public sealed class ArmaLink : IAsyncDisposable
         lock (_writeLock) w.WriteLine(line);
     }
 
-    /// <summary>Tells Arma which models can show a DCS type. Send once per type before its first unit.</summary>
+    // tell arma what models to use, only needs sent once
     public void SendType(string dcsType, string kind, TypeEntry? entry) =>
         Send("type", dcsType, kind, entry?.Arma ?? new List<string>(), entry?.Keys ?? new List<string>(), entry?.Standin ?? new List<string>());
 
-    /// <summary>Tells Arma where a DCS unit is now. Send each unit 5-10 times a second for smooth movement.</summary>
     public void SendUnit(DcsUnitForArma u) =>
         Send("u", u.Id, u.DcsType, u.Side, u.Pos.ToArray(), u.Dir.ToArray(), u.Up.ToArray(), u.Velocity.ToArray(), u.Name, Math.Round(u.Agl, 2),
             Math.Round(u.Life, 2), Math.Round(u.Gear, 2), Math.Round(u.Afterburner, 2), u.Lights);
 
-    /// <summary>All DCS weapons in flight right now (send every update; Arma drops the ones that are missing).</summary>
+    // send all of them every time, arma deletes any that are missing
     public void SendWeapons(IEnumerable<DcsWeaponForArma> list) =>
         Send("wl", list.Select(w => (object?)new object?[] { w.Id, w.Category, w.Pos.ToArray(), w.Velocity.ToArray(), w.Dir.ToArray(), w.Type }).ToList());
 
-    /// <summary>Which Arma munitions can stand in for a DCS weapon type, best first. Send once per type.</summary>
+    // best one first, only needs sent once
     public void SendWeaponType(string dcsType, IEnumerable<string> armaAmmo) =>
         Send("wtype", dcsType, armaAmmo.Select(a => (object?)a).ToList());
 
-    /// <summary>A DCS weapon hit here: Arma fires its own copy of the weapon into the same spot along the same path
-    /// (at <paramref name="armaTarget"/>, the larpSync id of the Arma unit DCS hit, if any; -1 none).</summary>
+    // armaTarget is the unit it hit, -1 if it missed
     public void SendImpact(string id, int category, double explosiveKg, ArmaVec pos, double agl, ArmaVec velocity, bool smoke,
         string type = "", int armaTarget = -1, string dcsTarget = "") =>
         Send("wx", id, category, Math.Round(explosiveKg, 2), pos.ToArray(), Math.Round(agl, 1), velocity.ToArray(), smoke, type, armaTarget,
             dcsTarget);
 
-    /// <summary>The DCS aircraft firing their guns right now: (unit id, calibre mm, rounds per second).</summary>
+    // unit id, calibre in mm, rounds per second
     public void SendGuns(IEnumerable<(string UnitId, int Calibre, int Rps)> guns) =>
         Send("guns", guns.Select(g => (object?)new object?[] { g.UnitId, g.Calibre, g.Rps }).ToList());
 
-    /// <summary>All DCS F10 map marks Arma players should see (send when they change).</summary>
     public void SendDcsMarks(IEnumerable<DcsMarkForArma> marks) =>
         Send("dmk", marks.Select(m => (object?)new object?[]
         {
             m.Id, m.Sides.Select(s => (object?)s).ToList(), m.Coalition, m.Text, new object?[] { Math.Round(m.X, 1), Math.Round(m.Y, 1) }, m.Author,
         }).ToList());
 
-    /// <summary>A DCS unit died: Arma turns its model into a wreck.</summary>
     public void SendDead(string id) => Send("dead", id);
 
-    /// <summary>Tells Arma a DCS unit is gone (Arma also drops units it hasn't heard about for 20 s).</summary>
     public void SendGone(string id) => Send("gone", id);
 
-    /// <summary>Removes every DCS unit this app sent from Arma.</summary>
     public void SendClear() => Send("clear");
 
     public async Task DisconnectAsync()
