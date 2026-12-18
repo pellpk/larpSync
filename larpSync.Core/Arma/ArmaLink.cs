@@ -76,24 +76,24 @@ public sealed class ArmaLink : IAsyncDisposable
     public async Task ConnectAsync(string host, int port, string key, string role, string name, CancellationToken ct = default)
     {
         await DisconnectAsync();
-        var tcp = new TcpClient { NoDelay = true };
-        using (var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct))
+        TcpClient tcp = new TcpClient { NoDelay = true };
+        using (CancellationTokenSource timeout = CancellationTokenSource.CreateLinkedTokenSource(ct))
         {
             timeout.CancelAfter(TimeSpan.FromSeconds(8));
             await tcp.ConnectAsync(host, port, timeout.Token);
         }
-        var stream = tcp.GetStream();
-        var reader = new StreamReader(stream, new UTF8Encoding(false));
-        var writer = new StreamWriter(stream, new UTF8Encoding(false)) { AutoFlush = true, NewLine = "\n" };
+        NetworkStream stream = tcp.GetStream();
+        StreamReader reader = new StreamReader(stream, new UTF8Encoding(false));
+        StreamWriter writer = new StreamWriter(stream, new UTF8Encoding(false)) { AutoFlush = true, NewLine = "\n" };
         writer.WriteLine(SqfArray.Write("auth", key, role, name));
 
         string? reply;
-        using (var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct))
+        using (CancellationTokenSource timeout = CancellationTokenSource.CreateLinkedTokenSource(ct))
         {
             timeout.CancelAfter(TimeSpan.FromSeconds(5));
             reply = await reader.ReadLineAsync(timeout.Token);
         }
-        if (reply == null || !SqfArray.TryParse(reply, out var a) || a.Length < 2 || a[0] as string != "auth")
+        if (reply == null || !SqfArray.TryParse(reply, out object?[]? a) || a.Length < 2 || a[0] as string != "auth")
         {
             tcp.Dispose();
             throw new IOException("the Arma server did not answer like larpSync");
@@ -118,14 +118,14 @@ public sealed class ArmaLink : IAsyncDisposable
         {
             while (!ct.IsCancellationRequested)
             {
-                var line = await reader.ReadLineAsync(ct);
+                string? line = await reader.ReadLineAsync(ct);
                 if (line == null) break;
-                if (!SqfArray.TryParse(line, out var a) || a.Length == 0) continue;
+                if (!SqfArray.TryParse(line, out object?[]? a) || a.Length == 0) continue;
                 LineReceived?.Invoke(a);
                 switch (a[0] as string)
                 {
                     case "a" or "af" when a.Length >= 9 && a[4] is object?[] p && p.Length >= 3:
-                        var unit = new ArmaUnit(ToInt(a[1]), a[2] as string ?? "", ToInt(a[3]),
+                        ArmaUnit unit = new ArmaUnit(ToInt(a[1]), a[2] as string ?? "", ToInt(a[3]),
                             new ArmaVec(ToD(p[0]), ToD(p[1]), ToD(p[2])), ToD(a[5]), a[6] as string ?? "", a[7] as string ?? "", a[8] is true,
                             a.Length > 9 && a[9] is true, a.Length > 10 && a[10] is object?[] { Length: >= 3 } v ? Vec(v) : null,
                             a.Length > 11 ? ToD(a[11]) : 0);
@@ -151,7 +151,7 @@ public sealed class ArmaLink : IAsyncDisposable
                     case "mk" when a.Length >= 2 && a[1] is object?[] mk:
                         Markers?.Invoke(mk.OfType<object?[]>().Where(x => x.Length >= 9).Select(x =>
                         {
-                            var size = x[5] as object?[] ?? Array.Empty<object?>();
+                            object?[] size = x[5] as object?[] ?? Array.Empty<object?>();
                             return new ArmaMarker(x[0] as string ?? "", ToInt(x[1]), ToInt(x[2]), x[3] as string ?? "",
                                 (x[4] as object?[] ?? Array.Empty<object?>()).Select(ToD).ToArray(),
                                 size.Length > 0 ? ToD(size[0]) : 1, size.Length > 1 ? ToD(size[1]) : 1, ToD(x[6]),
@@ -162,7 +162,7 @@ public sealed class ArmaLink : IAsyncDisposable
                         Env?.Invoke(new ArmaEnv(date.Select(ToInt).ToArray(), ToD(a[2]), ToD(a[3]), ToD(a[4]), ToD(a[5]), ToD(a[6])));
                         break;
                     case "cls" when a.Length >= 5:
-                        var parents = (a[4] as object?[] ?? Array.Empty<object?>()).OfType<string>().ToArray();
+                        string[] parents = (a[4] as object?[] ?? Array.Empty<object?>()).OfType<string>().ToArray();
                         ClassReceived?.Invoke(new ArmaClassInfo(a[1] as string ?? "", a[2] as string ?? "", a[3] as string ?? "", parents));
                         break;
                     case "tick" when a.Length >= 3:
@@ -182,8 +182,8 @@ public sealed class ArmaLink : IAsyncDisposable
 
     public void Send(params object?[] values)
     {
-        var w = _writer ?? throw new InvalidOperationException("not connected to Arma");
-        var line = SqfArray.Write(values);
+        StreamWriter w = _writer ?? throw new InvalidOperationException("not connected to Arma");
+        string line = SqfArray.Write(values);
         lock (_writeLock) w.WriteLine(line);
     }
 
@@ -229,7 +229,11 @@ public sealed class ArmaLink : IAsyncDisposable
     {
         _cts?.Cancel();
         _cts = null;
-        lock (_writeLock) { _writer?.Dispose(); _writer = null; }
+        lock (_writeLock)
+        {
+            _writer?.Dispose();
+            _writer = null;
+        }
         _tcp?.Dispose();
         _tcp = null;
         await Task.CompletedTask;
