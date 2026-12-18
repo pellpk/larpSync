@@ -1,19 +1,16 @@
--- larpSync auto-connect, for DCS SERVERS only (based on SRS's DCS-SRS-AutoConnectGameGUI.lua).
--- Copy to the DCS server's Saved Games\DCS\Scripts\Hooks\ and fill in the Arma server below.
--- When a player joins or changes slot, the server sends them a private chat message with the Arma server's
--- larpSync address (and key), and their larpSync app connects to it by itself.
+-- ONLY FOR DCS SERVERS, tells players' apps what arma server to connect to (based on SRS's auto connect)
+-- put this in Saved Games\DCS\Scripts\Hooks\ and fill in your arma server below
 
--- If larpSync Server runs on this DCS server, leave these: it writes Saved Games\DCS\Config\larpSync-server.lua with
--- its own settings, and that file wins.
-local ARMA_HOST = "127.0.0.1"   -- the Arma server's public IP address or domain
-local ARMA_PORT = "50150"       -- larpSync port on the Arma server
-local ARMA_KEY = ""             -- the larpSync key; sent only to each joining player, in a private message
+-- if you're using larpSync Server you can skip this, it fills it in for you
+local ARMA_HOST = "127.0.0.1" -- your arma server's public ip or domain
+local ARMA_PORT = "50150"
+local ARMA_KEY = "" -- everyone who joins gets sent this
 
--- don't edit below here
+-- dont edit below here
 local larpSyncAuto = {}
 local HOST_PLAYER_ID = 1
 
--- larpSync Server's settings, read every time so a change there needs no DCS restart
+-- grab the settings from larpSync Server, read every time so you dont need to restart dcs
 local function target()
   local host, port, key = ARMA_HOST, ARMA_PORT, ARMA_KEY
   pcall(function()

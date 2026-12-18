@@ -1,16 +1,5 @@
--- larpSync hook: tells the larpSync app who and where you are in DCS, in singleplayer and multiplayer.
--- Install: copy to Saved Games\DCS\Scripts\Hooks\ (next to DCS-SRS-hook.lua).
---
--- Every 2 seconds in a mission it writes Saved Games\DCS\larpSync\status.json:
---   { "name": "Viper 1-1", "multiplayer": true, "server": false, "unitId": "2744", "seat": 1, "side": 2,
---     "mission": "Bekaa CAS", "armaAddress": "1.2.3.4:50150", "armaKey": "...", "time": 1734070000 }
--- armaAddress/armaKey come from the DCS server's larpSync-AutoConnect hook, if it has one.
--- It also sends your seat to the larpSync cockpit radio export (like SRS's hook does for SRS).
---
--- On a DCS server it also gives each mission Arma's time of day, date and clouds (DCS can't change those during a
--- mission): when a mission loads, status.json asks for it ("loadId", "wantPatch"); the larpSync app makes a copy of the
--- mission with Arma's time and weather and writes "<loadId>|<path>" to larpSync\load.txt; this hook then loads that
--- copy. Only in the first 2 minutes after a load, so a mission that's already being played is never restarted.
+-- tells the larpSync app who you are and what you're flying (goes in Saved Games\DCS\Scripts\Hooks\)
+-- on a server it also swaps the mission for a copy with arma's time and weather
 
 package.path = package.path .. ";.\\LuaSocket\\?.lua;"
 package.cpath = package.cpath .. ";.\\LuaSocket\\?.dll;"
@@ -26,7 +15,7 @@ local loadId, wantPatch, skipNext, loadedAt = 0, false, false, 0
 local udp = socket.udp()
 udp:settimeout(0)
 
--- the DCS server's larpSync-AutoConnect hook sends this privately to each player
+-- what the server sends us in chat
 local SERVER_ID = 1
 local AUTOCONNECT = "^larpSync Running @ ([%w%.%-_:]+)%s*(%S*)"
 
@@ -40,7 +29,7 @@ local function me()
   local name = net.get_player_info(id, "name") or ""
   local slot = tostring(net.get_player_info(id, "slot") or "")
   local side = tonumber(net.get_player_info(id, "side")) or 0
-  -- slot is the DCS unit id, plus "_2", "_3"... for back seats (same as SRS reads it)
+  -- the slot is the unit id, back seats have _2, _3 and so on after it
   local unitId, seat = slot, 0
   local u = slot:find("_", 1, true)
   if u then
@@ -69,14 +58,14 @@ local function write(inMission)
     os.remove(file)
     os.rename(file .. ".tmp", file)
   end
-  -- seat info for the larpSync cockpit radio export (SRS's hook sends the same to SRS on 9087)
+  -- send our seat to the radio export
   if inMission then
     udp:sendto(string.format('{"name":"%s","side":%d,"seat":%d,"slot":"%s"}\n', esc(name), side, seat, esc(slot)),
       "127.0.0.1", 9187)
   end
 end
 
--- the larpSync app made a copy of this mission with Arma's time and weather: load it
+-- the app made a copy with arma's weather, so load that one
 local function checkLoad()
   if not wantPatch then return end
   if DCS.getRealTime() - loadedAt > 120 then wantPatch = false return end
@@ -100,7 +89,7 @@ end
 function larpSync.onMissionLoadEnd()
   loadedAt = DCS.getRealTime()
   if skipNext then skipNext = false wantPatch = false return end
-  loadId = loadId + 1                  -- in singleplayer too: the app offers the time and weather once per load
+  loadId = loadId + 1 -- new mission, so the app can offer the weather again
   wantPatch = DCS.isServer() == true and DCS.isMultiplayer() == true
 end
 function larpSync.onSimulationStart() nextWrite = 0 safe(true) end
