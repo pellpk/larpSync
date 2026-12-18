@@ -6,13 +6,10 @@ using larpSync.Core.Arma;
 
 namespace larpSync.Core.Dcs;
 
-/// <summary>
-/// Makes a copy of a DCS mission (.miz) with Arma's date, time of day and clouds. DCS can't change those once a
-/// mission is running, so the DCS server loads this copy right after the original (see larpSync-hook.lua).
-/// </summary>
+// copies a mission and puts arma's time and weather in, because dcs is shit and cant change it mid mission
 public static class MissionPatch
 {
-    /// <summary>Writes the patched copy into <paramref name="outDir"/> and returns its path.</summary>
+    // returns where it saved the copy
     public static string Write(string mizPath, string outDir, ArmaEnv env)
     {
         Directory.CreateDirectory(outDir);
@@ -40,7 +37,6 @@ public static class MissionPatch
         return outPath;
     }
 
-    /// <summary>Changes the mission file's text: start time, date and clouds.</summary>
     public static string Apply(string mission, ArmaEnv env)
     {
         var d = env.Date;
@@ -55,7 +51,7 @@ public static class MissionPatch
         return mission;
     }
 
-    // Arma overcast (0..1) and rain to a DCS cloud preset. Base 2600 m is above the Bekaa valley floor (~900 m).
+    // 2600 m keeps the clouds out of the valley
     private static string Clouds(double overcast, double rain)
     {
         string? preset = overcast switch
@@ -72,12 +68,12 @@ public static class MissionPatch
         return sb.ToString();
     }
 
-    /// <summary>The DCS fog for Arma's fog: (visibility m, thickness m); visibility 0 = no fog.</summary>
+    // both in metres, 0 visibility means no fog
     public static (double Visibility, double Thickness) Fog(double fog, double decay, double baseAsl)
     {
         if (fog < 0.05) return (0, 0);
         double vis = 50 + 9950 * Math.Pow(1 - Math.Clamp(fog, 0, 1), 3);
-        // Arma fog thins out exponentially above its base; about 2/decay above it is clear. No decay = fog everywhere.
+        // arma's fog gets thinner the higher you go
         double thick = decay < 0.0005 ? 5000 : baseAsl + 2 / decay;
         return (Math.Round(vis), Math.Round(Math.Clamp(thick, 100, 5000)));
     }

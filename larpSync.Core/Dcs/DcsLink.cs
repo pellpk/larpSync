@@ -6,45 +6,30 @@ using RurouniJones.Dcs.Grpc.V0.Metadata;
 
 namespace larpSync.Core.Dcs;
 
-/// <summary>One of DCS's own static objects. FwdX/FwdZ: which way it faces (DCS x north, z east).</summary>
+// fwdx and fwdz are the way its facing
 public sealed record DcsStatic(string Name, string Type, double Lat, double Lon, double Alt, double FwdX, double FwdZ, bool Dead);
 
-/// <summary>A DCS unit from one snapshot, still in DCS terms.</summary>
-/// <param name="Coalition">0 neutral, 1 red, 2 blue.</param>
-/// <param name="Kind">plane, heli, boat, man, tank, apc or car (the type map can refine it).</param>
-/// <param name="Alt">Metres above sea level.</param>
-/// <param name="Agl">Metres above DCS ground.</param>
-/// <param name="Forward">DCS frame vectors: x north, y up, z east.</param>
-/// <param name="Life">0..1, how much health it has left.</param>
-/// <param name="Gear">Planes: landing gear 1 down .. 0 up, -1 unknown.</param>
-/// <param name="Afterburner">Planes: afterburner flame 0 off .. 1 full.</param>
-/// <param name="Lights">Aircraft: 1 navigation/strobe lights on, 2 taxi/landing lights on, 3 both.</param>
+// coalition is 0 neutral, 1 red, 2 blue, and the vectors are x north, y up, z east
+// gear is 1 down, 0 up, -1 no idea, and lights is 1 navigation, 2 landing, 3 both
 public sealed record DcsUnit(string Id, string Type, int Coalition, string Kind, double Lat, double Lon, double Alt, double Agl,
     (double X, double Y, double Z) Forward, (double X, double Y, double Z) Up, (double X, double Y, double Z) Velocity, string Name,
     double Life = 1, double Gear = -1, double Afterburner = 0, int Lights = 0);
 
-/// <summary>A DCS weapon in flight. Category: 1 missile, 2 rocket, 3 bomb.</summary>
+// category is 1 missile, 2 rocket, 3 bomb
 public sealed record DcsWeapon(string Id, string Type, int Category, double Lat, double Lon, double Alt,
     (double X, double Y, double Z) Velocity, (double X, double Y, double Z) Forward);
 
-/// <summary>Where a DCS weapon hit. ExplosiveKg from its warhead (0 if DCS doesn't say).</summary>
-/// HitArmaId: the larpSync id of the Arma unit whose DCS copy it hit (-1 none). HitDcsId: the DCS unit it hit ("" none).
+// what it hit, -1 or "" if nothing
 public sealed record DcsImpact(string Id, string Type, int Category, double ExplosiveKg, double Lat, double Lon, double Alt,
     double Agl, (double X, double Y, double Z) Velocity, int HitArmaId = -1, string HitDcsId = "");
 
-/// <summary>An F10 map mark a DCS player placed. Coalition: -1 all, 0 neutral, 1 red, 2 blue.</summary>
+// coalition is -1 everyone, 0 neutral, 1 red, 2 blue
 public sealed record DcsMark(int Id, int Coalition, string Text, double Lat, double Lon, string Author);
 
-/// <summary>
-/// Everything combat from one call: weapons flying, impacts, guns firing (unit id, gun name), deaths, and the larpSync ids
-/// of Arma units whose DCS copy was destroyed.
-/// </summary>
 public sealed record DcsCombat(List<DcsWeapon> Flying, List<DcsImpact> Impacts, List<(string UnitId, string Gun)> Guns,
     List<string> Dead, List<string> ArmaKilled);
 
-/// <summary>
-/// The gRPC link to DCS-gRPC inside DCS (default port 50051). Uses Eval to run larpSync's Lua in the mission.
-/// </summary>
+// connection to dcs (runs lua inside the mission through grpc)
 public sealed class DcsLink : IDisposable
 {
     private GrpcChannel? _channel;
@@ -52,7 +37,6 @@ public sealed class DcsLink : IDisposable
 
     public string Version { get; private set; } = "";
 
-    /// <summary>Connects, reads the DCS-gRPC version and installs larpSync's Lua in the mission.</summary>
     public async Task ConnectAsync(string host, int port, CancellationToken ct = default)
     {
         Dispose();
@@ -64,7 +48,7 @@ public sealed class DcsLink : IDisposable
         await EvalAsync(DcsLua.Init, ct);
     }
 
-    /// <summary>Runs Lua in the mission and returns its result as JSON.</summary>
+    // returns json
     public async Task<string> EvalAsync(string lua, CancellationToken ct = default)
     {
         var c = _custom ?? throw new InvalidOperationException("not connected to DCS");
@@ -72,7 +56,7 @@ public sealed class DcsLink : IDisposable
         return r.Json;
     }
 
-    /// <summary>Like <see cref="EvalAsync"/>, but if the mission was restarted it installs the Lua again and retries.</summary>
+    // did the mission restart? put our lua back and try again
     public async Task<string> CallAsync(string lua, CancellationToken ct = default)
     {
         string json = await EvalAsync(lua, ct);
@@ -84,7 +68,6 @@ public sealed class DcsLink : IDisposable
         return json;
     }
 
-    /// <summary>All units inside the given boxes (DCS map metres).</summary>
     public async Task<List<DcsUnit>> SnapAsync((double MinX, double MaxX, double MinZ, double MaxZ) air,
         (double MinX, double MaxX, double MinZ, double MaxZ) ground, bool includeGround, CancellationToken ct = default)
     {
@@ -92,7 +75,7 @@ public sealed class DcsLink : IDisposable
             ground.MinX, ground.MaxX, ground.MinZ, ground.MaxZ, includeGround), ct);
         var list = new List<DcsUnit>();
         using var doc = JsonDocument.Parse(json);
-        if (doc.RootElement.ValueKind != JsonValueKind.Array) return list;   // empty Lua tables come back as {}
+        if (doc.RootElement.ValueKind != JsonValueKind.Array) return list; // empty lua tables come back as {} because why not
         foreach (var u in doc.RootElement.EnumerateArray())
         {
             if (u.ValueKind != JsonValueKind.Array || u.GetArrayLength() < 18) continue;
@@ -105,7 +88,7 @@ public sealed class DcsLink : IDisposable
         return list;
     }
 
-    /// <summary>Weapons in flight, impacts, guns firing and deaths since the last call.</summary>
+    // grab everything since the last call
     public async Task<DcsCombat> CombatSnapAsync(CancellationToken ct = default)
     {
         string json = await CallAsync(DcsLua.WSnap, ct);
@@ -134,20 +117,16 @@ public sealed class DcsLink : IDisposable
         return r;
     }
 
-    /// <summary>Puts Arma's explosions, hits, smoke and laser/IR spots into DCS.</summary>
+    // send what arma did over to dcs
     public Task CombatAsync(IReadOnlyList<DcsLua.Boom> booms, IReadOnlyList<(string UnitId, double Power)> hits,
         IReadOnlyList<DcsLua.SmokeInfo> smoke, IReadOnlyList<DcsLua.SpotInfo>? spots, CancellationToken ct = default,
         IReadOnlyList<string>? kills = null) =>
         CallAsync(DcsLua.Combat(booms, hits, smoke, spots, kills), ct);
 
-    /// <summary>Blinks exactly these IR strobes.</summary>
     public Task SetStrobesAsync(IEnumerable<DcsLua.StrobeInfo> strobes, CancellationToken ct = default) => CallAsync(DcsLua.Strobes(strobes), ct);
 
-    /// <summary>Makes the F10 map show exactly these Arma markers.</summary>
     public Task SetMarksAsync(IEnumerable<DcsLua.MarkDraw> marks, CancellationToken ct = default) => CallAsync(DcsLua.Marks(marks), ct);
 
-    /// <summary>F10 marks players placed in DCS.</summary>
-    /// <summary>DCS's own static objects inside a DCS box (not the ones larpSync placed).</summary>
     public async Task<List<DcsStatic>> DcsStaticsAsync((double MinX, double MaxX, double MinZ, double MaxZ) box, CancellationToken ct = default)
     {
         string json = await CallAsync(DcsLua.DcsStatics(box.MinX, box.MaxX, box.MinZ, box.MaxZ), ct);
@@ -164,7 +143,6 @@ public sealed class DcsLink : IDisposable
         return r;
     }
 
-    /// <summary>Leaves a wreck of a DCS static (destroyed in Arma).</summary>
     public Task KillStaticAsync(string name, CancellationToken ct = default) => CallAsync(DcsLua.KillStatic(name), ct);
 
     public async Task<List<DcsMark>> MarkPanelsAsync(CancellationToken ct = default)
@@ -183,11 +161,11 @@ public sealed class DcsLink : IDisposable
         return r;
     }
 
-    /// <summary>Sets DCS fog (visibility 0 = none). Does nothing on DCS versions without the fog scripting API.</summary>
+    // 0 visibility means no fog
     public Task SetFogAsync(double visibility, double thickness, CancellationToken ct = default) =>
         CallAsync(DcsLua.Fog(visibility, thickness), ct);
 
-    /// <summary>Makes DCS show exactly these static objects. Returns how many are shown.</summary>
+    // returns how many are showing
     public async Task<int> SetStaticsAsync(IEnumerable<DcsLua.Static> statics, CancellationToken ct = default)
     {
         string json = await CallAsync(DcsLua.Statics(statics), ct);
@@ -196,7 +174,6 @@ public sealed class DcsLink : IDisposable
             ? (int)doc.RootElement[1].GetDouble() : 0;
     }
 
-    /// <summary>Removes every static larpSync placed in DCS.</summary>
     public Task ClearStaticsAsync(CancellationToken ct = default) => EvalAsync(DcsLua.Clear, ct);
 
     public void Dispose()
@@ -206,10 +183,7 @@ public sealed class DcsLink : IDisposable
         _custom = null;
     }
 
-    /// <summary>
-    /// DCS updates put back their own Scripts\MissionScripting.lua, which drops the line that starts DCS-gRPC.
-    /// The installer writes down where DCS is installed (dcs-install.txt next to larpSync.exe), so check it.
-    /// </summary>
+    // dcs updates wipe the line that starts grpc, so check its still there
     public static string MissionScriptingHint()
     {
         try
@@ -225,7 +199,6 @@ public sealed class DcsLink : IDisposable
         catch { return ""; }
     }
 
-    /// <summary>A short human explanation for a gRPC failure.</summary>
     public static string Explain(Exception e, string host, int port) => e switch
     {
         RpcException { StatusCode: StatusCode.Unavailable } =>

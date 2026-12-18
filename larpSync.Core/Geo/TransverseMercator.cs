@@ -1,9 +1,6 @@
 namespace larpSync.Core.Geo;
 
-/// <summary>
-/// Transverse Mercator on the WGS84 ellipsoid (Krüger series, accurate to well under a millimetre this close
-/// to the central meridian). Used for both UTM zone 36N (the Arma map's grid) and DCS's Syria map projection.
-/// </summary>
+// scary map maths, turns lat/long into metres and back. it works so dont touch it
 public sealed class TransverseMercator
 {
     private const double A = 6378137.0, F = 1 / 298.257223563;
@@ -20,13 +17,12 @@ public sealed class TransverseMercator
         _lon0 = centralMeridianDeg; _k0 = scale; _e0 = falseEasting; _n0 = falseNorthing;
     }
 
-    /// <summary>UTM zone 36 north, which the Bekaa Arma map is laid out on.</summary>
+    // arma map
     public static readonly TransverseMercator Utm36N = new(33, 0.9996, 500000, 0);
 
-    /// <summary>DCS World's Syria map projection (DCS x = northing, DCS z = easting).</summary>
+    // dcs syria map
     public static readonly TransverseMercator DcsSyria = new(39, 0.9996, 282801.00000003993, -3879865.9999999935);
 
-    /// <summary>Latitude/longitude (degrees) to easting/northing (metres).</summary>
     public (double E, double N) Forward(double latDeg, double lonDeg)
     {
         double p = latDeg * Math.PI / 180, l = (lonDeg - _lon0) * Math.PI / 180;
@@ -43,7 +39,6 @@ public sealed class TransverseMercator
         return (_e0 + _k0 * Ar * e, _n0 + _k0 * Ar * n);
     }
 
-    /// <summary>Easting/northing (metres) to latitude/longitude (degrees).</summary>
     public (double Lat, double Lon) Inverse(double easting, double northing)
     {
         double xi = (northing - _n0) / (_k0 * Ar), eta = (easting - _e0) / (_k0 * Ar);

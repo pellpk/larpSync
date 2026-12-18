@@ -3,14 +3,9 @@ using System.Text;
 
 namespace larpSync.Core.Dcs;
 
-/// <summary>
-/// The Lua larpSync runs inside the DCS mission through DCS-gRPC's Eval (needs evalEnabled = true in
-/// Saved Games\DCS\Config\dcs-grpc.lua). Init defines a global table "larpSync" once per mission; the other
-/// snippets call into it.
-/// </summary>
+// lua that runs inside the dcs mission
 public static class DcsLua
 {
-    /// <summary>Defines larpSync.snap, larpSync.statics and larpSync.clear in the mission. Safe to run again.</summary>
     public const string Init = """
 larpSync = larpSync or {}
 local A = larpSync
@@ -45,8 +40,7 @@ local function kindOf(u, cat)
   return k
 end
 
--- an aircraft's outside lights from its model: 1 navigation/strobe (arguments 190-199), 2 taxi/landing (208-211), 3 both.
--- Looked at 10 times a second and held for 2 s, so a blinking light counts as on.
+-- 1 is navigation, 2 is landing, 3 is both (held for 2 seconds so blinking lights count)
 local function lights(u)
   local now, id = timer.getTime(), tostring(u:getID())
   local l = A.lt[id]
@@ -61,8 +55,7 @@ local function lights(u)
   return (now - l.nav < 2 and 1 or 0) + (now - l.land < 2 and 2 or 0)
 end
 
--- every unit inside the boxes (DCS map metres: x north, z east). Air uses the first box, ground/ships
--- the second and only when ground is true.
+-- aircraft use the first box, everything else uses the second
 function A.snap(ax0, ax1, az0, az1, gx0, gx1, gz0, gz1, ground)
   local out = {}
   for side = 0, 2 do
@@ -70,7 +63,7 @@ function A.snap(ax0, ax1, az0, az1, gx0, gx1, gz0, gz1, ground)
       if cat < 2 or ground then
         for _, g in ipairs(coalition.getGroups(side, cat) or {}) do
           for _, u in ipairs(g:getUnits() or {}) do
-            -- (nothing larpSync placed itself)
+            -- skip our own stuff
             if u:isExist() and u:isActive() and string.sub(u:getName() or "", 1, 9) ~= "larpSync_" then
               local p = u:getPosition()
               local x, z = p.p.x, p.p.z
@@ -83,8 +76,7 @@ function A.snap(ax0, ax1, az0, az1, gx0, gx1, gz0, gz1, ground)
                 local agl = p.p.y - land.getHeight({x = x, y = z})
                 local alt = p.p.y
                 if cat < 2 then
-                  -- DCS measures from the middle of the aircraft, Arma from its wheels: take off the height this type
-                  -- sits at on the ground (known once one has been on the ground)
+                  -- dcs measures from the middle of the jet but arma does it from the wheels, so take the height off
                   local t = u:getTypeName()
                   pcall(function() if not u:inAir() and agl > 0 and agl < 5 then A.rest[t] = agl end end)
                   local rest = A.rest[t] or 0
@@ -93,8 +85,8 @@ function A.snap(ax0, ax1, az0, az1, gx0, gx1, gz0, gz1, ground)
                 local life = 1
                 pcall(function() life = math.max(0, u:getLife()) / math.max(1, u:getLife0()) end)
                 local gear = -1
-                if cat == 0 then pcall(function() gear = u:getDrawArgumentValue(0) end) end   -- nose gear: 1 down, 0 up
-                local ab = 0                                    -- afterburner flame, right/left engine: 0 off .. 1 full
+                if cat == 0 then pcall(function() gear = u:getDrawArgumentValue(0) end) end -- 1 down, 0 up
+                local ab = 0 -- 0 to 1
                 if cat == 0 then pcall(function() ab = math.max(u:getDrawArgumentValue(28) or 0, u:getDrawArgumentValue(29) or 0) end) end
                 local lt = 0
                 if cat < 2 then lt = lights(u) end
@@ -128,10 +120,7 @@ local function countryFor(coal)
   return pick
 end
 
--- Arma units as static objects: { {name, type, coalition, x, z, heading rad, dead}, ... }. Only re-placed when
--- they moved or died, anything not in the list is removed. Returns { placed this time, shown }.
--- an Arma vehicle that's damaged but still alive: smoke over its DCS copy, fire too when it's badly hurt
--- (wrecks already burn on their own in DCS)
+-- smoke if its damaged, fire if its really damaged
 function A.damage(name, cur, dmg, tol)
   tol = tol or 5
   local want = 0
@@ -142,12 +131,11 @@ function A.damage(name, cur, dmg, tol)
   if want > 0 then
     cur.sx, cur.sz = cur.x, cur.z
     local p = { x = cur.x, y = land.getHeight({ x = cur.x, y = cur.z }) + 1, z = cur.z }
-    -- presets: 5 small smoke, 1 small smoke and fire
+    -- 5 is small smoke, 1 is smoke and fire
     pcall(trigger.action.effectSmokeBig, p, want == 2 and 1 or 5, 0.5, name .. "_smoke")
   end
 end
 
--- take one of Arma's units out of DCS: by the handle DCS gave when placing it, else by name
 function A.remove(name, cur)
   A.dropSpotsOn(name)
   if cur and cur.smoke and cur.smoke > 0 then pcall(trigger.action.effectSmokeStop, name .. "_smoke") end
@@ -156,7 +144,6 @@ function A.remove(name, cur)
   A.live[name] = nil
 end
 
--- destroy whatever is in DCS under this name
 function A.unplace(name, cur)
   A.dropStrobesOn(name)
   local gone = false
@@ -166,16 +153,14 @@ function A.unplace(name, cur)
   return gone
 end
 
--- DCS destroyed the copy of an Arma unit. Arma gets told (by larpSync id) so it can apply "DCS wins" if one of
--- DCS's weapons went off next to the real unit there too.
+-- tell arma its unit died
 A.ak = A.ak or {}
 function A.markKilled(name, cur)
   cur.killed = timer.getTime()
   if string.match(name, "^larpSync_%d+$") then A.ak[#A.ak + 1] = string.sub(name, 10) end
 end
 
--- laser spots hang on the copy of whoever is lasing. When that copy is replaced, take its spots down and put
--- them straight back on the new one in the same go, so a seeker following the code doesn't lose it.
+-- take the lasers off so we can put them on the new one
 function A.takeSpots(name)
   local out = {}
   for key, cur in pairs(A.spotList) do
@@ -204,8 +189,7 @@ function A.putSpots(list, name, o)
   end
 end
 
--- Arma's ground vehicles and infantry are statics that get re-placed up to 30 times a second. DCS can't move a static, so each step
--- deletes it and puts it back a little further on. A.statics says where Arma has it; this fills in the steps between.
+-- dcs cant move statics, so delete it and place it a bit further on. cursed but it works
 local function alive(cur)
   local ok, yes = pcall(function() return cur.obj:isExist() and cur.obj:getLife() > 0 end)
   return ok and yes == true
@@ -223,7 +207,7 @@ function A.glide()
     if cur.glide and not cur.dead and not cur.killed then
       local dt = math.min(now - cur.gt, 0.25)
       cur.gt = now
-      -- no news for a while: stop where it should be by now instead of driving on
+      -- havent heard anything in a while, so stop
       local age = now - cur.tt + 0.1
       local vx, vz = cur.vx, cur.vz
       if age > 0.6 then age = 0.6 vx, vz = 0, 0 end
@@ -251,7 +235,7 @@ function A.glide()
       end
     end
   end
-  -- at most about 600 placements a second, however many are moving
+  -- max 600 or so a second
   return math.max(1 / 30, n / 600)
 end
 if not A.glideOn then
@@ -270,19 +254,18 @@ function A.statics(list)
     local glide = s[9] == true and not dead
     seen[name] = true
     local old = A.live[name]
-    -- DCS doesn't always send a "dead" event (run over by a taxiing jet, say), so look too
+    -- sometimes dcs just doesnt tell us something died
     if old and not old.dead and not old.killed and old.obj then
       local ok, alive = pcall(function()
         return old.obj:isExist() and old.obj:getLife() > 0
       end)
       if ok and not alive then A.markKilled(name, old) end
     end
-    -- also put back a copy DCS destroyed while the unit is still alive in Arma (Arma owns it), after a few
-    -- seconds so Arma has time to report it dead if the same weapon killed it there too
+    -- still alive in arma? put it back
     local revive = old and old.killed and not dead and timer.getTime() - old.killed > 4
     local changed
     if glide then
-      changed = not old or revive or not old.glide or old.t ~= typ or old.dead or old.coal ~= coal     -- A.glide moves it
+      changed = not old or revive or not old.glide or old.t ~= typ or old.dead or old.coal ~= coal -- A.glide moves it
     else
       changed = not old or revive or old.glide or old.t ~= typ or old.dead ~= dead or math.abs(old.x - x) > 1
         or math.abs(old.z - z) > 1 or math.abs(old.h - h) > 0.05
@@ -292,8 +275,7 @@ function A.statics(list)
       local c = countryFor(coal)
       if c then
         local spots = A.takeSpots(name)
-        -- clear what's there first (a copy DCS killed stays behind as a wreck under its own handle, and a static
-        -- can't take over a vehicle's name), or dead copies pile up on the spot
+        -- clear the wreck or they pile up
         if old then A.unplace(name, old) end
         local obj
         pcall(function() obj = coalition.addStaticObject(c, { name = name, type = typ, x = x, y = z, heading = h, dead = dead }) end)
@@ -319,7 +301,7 @@ function A.statics(list)
   return { placed, shown }
 end
 
--- ---- combat: weapons, guns, deaths (DCS -> Arma)
+-- dcs weapons to arma
 
 local function isAir(o)
   local ok, d = pcall(function() return o:getDesc() end)
@@ -346,7 +328,7 @@ function A.onEvent(e)
   elseif e.id == ev.S_EVENT_SHOOTING_END and e.initiator then
     A.guns[tostring(e.initiator:getID())] = nil
   elseif e.id == ev.S_EVENT_HIT and e.weapon and e.target then
-    -- remember which Arma unit's copy a DCS weapon hit, so Arma can aim its own copy of the weapon at it
+    -- remember what arma unit it hit
     local ok, name = pcall(function() return e.target:getName() end)
     local isArma = ok and type(name) == "string" and name:sub(1, 9) == "larpSync_"
     local dcsId = ""
@@ -357,7 +339,6 @@ function A.onEvent(e)
         return true
       end
     end
-    -- the weapon may still be flying, or the tracker may already have seen it go
     local found = false
     for _, r in pairs(A.weapons) do if mark(r) then found = true break end end
     if not found then for _, r in ipairs(A.imps) do if mark(r) then break end end end
@@ -365,8 +346,7 @@ function A.onEvent(e)
     local ok, name = pcall(function() return e.initiator:getName() end)
     local cur = ok and type(name) == "string" and A.live[name]
     if cur then
-      -- a copy of an Arma unit. One that's being moved gets deleted and re-placed all the time: only count it
-      -- when the one that's there now is dead
+      -- moving units get deleted all the time, so only count it if the newest one is dead
       if not cur.dead and not cur.killed and not (cur.glide and alive(cur)) then A.markKilled(name, cur) end
     elseif isUnit(e.initiator) then
       local id = tostring(e.initiator:getID())
@@ -382,8 +362,7 @@ if not A.eh then
   world.addEventHandler(A.eh)
 end
 
--- Every weapon in flight is looked at every 20 ms (not just when the app asks, 10 times a second), so the
--- last known position before it went off is within a few metres of where it hit.
+-- check weapons every 20 ms so we know where they hit
 A.imps = A.imps or {}
 function A.track()
   local now = timer.getTime()
@@ -395,7 +374,7 @@ function A.track()
         local ip, v = r.lp, r.lv
         local sp = math.sqrt(v.x * v.x + v.y * v.y + v.z * v.z)
         if sp > 1 then
-          -- on to the ground, but only as far as it could have gone in one look (air bursts stay in the air)
+          -- carry it on to the ground (unless it blew up in the air)
           local hit = land.getIP(r.lp, { x = v.x / sp, y = v.y / sp, z = v.z / sp }, sp * 0.04 + 5)
           if hit then ip = hit end
         end
@@ -411,7 +390,6 @@ if not A.trackOn then
   timer.scheduleFunction(function(_, t) pcall(A.track) return t + 0.02 end, nil, timer.getTime() + 0.02)
 end
 
--- { weapons in flight, impacts since last call, guns firing, units that died, Arma units whose copy DCS destroyed }
 function A.wsnap()
   local fly, imp, guns, dead, ak = {}, {}, {}, A.dead, A.ak
   A.dead = {}
@@ -435,16 +413,16 @@ function A.wsnap()
   return { fly, imp, guns, dead, ak }
 end
 
--- ---- combat: Arma -> DCS
+-- arma weapons to dcs
 
--- explosions: { {x, z, height above ground, power kg}, ... }
+-- x, z, height, power in kg
 function A.boom(list)
   for _, b in ipairs(list) do
     trigger.action.explosion({ x = b[1], y = land.getHeight({ x = b[1], y = b[2] }) + b[3], z = b[2] }, b[4])
   end
 end
 
--- hits on DCS units (gunfire on helicopters): { {unit id, power kg}, ... }
+-- unit id, power in kg
 function A.hit(list)
   for _, h in ipairs(list) do
     local u = A.byId[h[1]]
@@ -452,7 +430,7 @@ function A.hit(list)
   end
 end
 
--- Arma destroyed these DCS ground units/soldiers: a blast on each, and if that didn't do it, remove it
+-- blow it up, and delete it if that didnt work
 function A.kill(list)
   for _, id in ipairs(list) do
     local u = A.byId[id]
@@ -465,15 +443,14 @@ function A.kill(list)
   end
 end
 
--- smoke markers: { {x, z, colour 0 green 1 red 2 white 3 orange 4 blue}, ... }
+-- x, z, colour (0 green, 1 red, 2 white, 3 orange, 4 blue)
 function A.smoke(list)
   for _, s in ipairs(list) do
     trigger.action.smoke({ x = s[1], y = land.getHeight({ x = s[1], y = s[2] }), z = s[2] }, s[3])
   end
 end
 
--- laser designators and IR pointers, the whole current list:
--- { {key, 0 laser / 1 IR, source static name, px, py, pz, laser code}, ... }
+-- key, 0 for laser or 1 for ir, who, x, y, z, code
 function A.spots(list)
   local seen = {}
   for _, s in ipairs(list) do
@@ -481,7 +458,7 @@ function A.spots(list)
     seen[key] = true
     local cur = A.spotList[key]
     if cur and cur.kind == kind then
-      -- A.slide moves it there over the time one update takes
+      -- A.slide moves it
       local now = timer.getTime()
       cur.from, cur.pt, cur.t0 = cur.sh, pt, now
       cur.dt = math.max(0.03, math.min(0.25, now - cur.last))
@@ -491,7 +468,7 @@ function A.spots(list)
       end)
     else
       if cur then A.dropSpot(key) end
-      -- hang it on the static of whoever is lasing, else on any static larpSync placed
+      -- put it on whoever's lasing, or just anything if we cant find them
       local host, o = src, nil
       if A.live[src] and not A.live[src].killed then o = A.live[src].obj end
       if not o then
@@ -514,7 +491,7 @@ function A.spots(list)
   end
 end
 
--- lasers and IR pointers move smoothly between updates, 50 times a second
+-- move the lasers smoothly
 function A.slide()
   local now = timer.getTime()
   for _, cur in pairs(A.spotList) do
@@ -534,8 +511,7 @@ if not A.slideOn then
   timer.scheduleFunction(function(_, t) pcall(A.slide) return t + 0.02 end, nil, timer.getTime() + 0.02)
 end
 
--- IR strobes: { {key, name of the copy wearing it or "", x, z, height above ground}, ... }. DCS has no strobe, so each
--- one is a short upright IR pointer beam that blinks like ACE's (0.1 s on, 1.1 s off).
+-- dcs doesnt have strobes, so blink an ir beam pointing up lol
 function A.strobes(list)
   A.strobeList = list
   return 0
@@ -551,7 +527,7 @@ function A.dropStrobesOn(name)
   end
 end
 
--- the copy to hang a strobe on: whoever wears it, else the nearest one
+-- find whoever's wearing it, or the closest unit
 local function strobeHost(src, x, z)
   local l = A.live[src]
   if l and not l.killed and l.obj then return src, l.obj end
@@ -598,8 +574,7 @@ function A.dropSpot(key)
   A.spotList[key] = nil
 end
 
--- A spot belongs to the static it hangs on. Before that static is replaced or removed, take its spots down
--- (the next laser update puts them back on the new one): a spot left on a deleted object can crash DCS.
+-- dcs can crash if a laser is on something we delete, so take it off first
 function A.dropSpotsOn(name)
   for key, cur in pairs(A.spotList) do
     if cur.host == name then A.dropSpot(key) end
@@ -616,8 +591,7 @@ function A.clear()
   return 0
 end
 
--- ---- Arma map markers as F10 marks/drawings. list: {name, signature, coalition (-1 all), kind, text,
--- {{x,z},...}, radius, {r,g,b,a}, filled}. Only changed markers are redrawn; missing ones are removed.
+-- draw arma's markers on the f10 map
 A.amk = A.amk or {}
 A.mkid = A.mkid or 700000
 local function gp(p) return { x = p[1], y = land.getHeight({ x = p[1], y = p[2] }), z = p[2] } end
@@ -656,8 +630,8 @@ function A.marks(list)
   return 0
 end
 
--- ---- F10 marks players placed: { {id, coalition, text, lat, lon, author}, ... } (not the ones larpSync made)
--- DCS's own static objects (mission and spawned, not larpSync's): { name, type, lat, lon, alt, fwd x, fwd z, dead }
+-- grab the markers players made
+-- grab dcs's own objects
 function A.dstatics(minx, maxx, minz, maxz)
   local out = {}
   for _, side in ipairs({ 0, 1, 2 }) do
@@ -681,7 +655,7 @@ function A.dstatics(minx, maxx, minz, maxz)
   return out
 end
 
--- an Arma player destroyed the Arma copy of a DCS static: leave a wreck in DCS too
+-- it died in arma, so leave a wreck
 function A.killStatic(name)
   local o = StaticObject.getByName(name)
   if not o then return 0 end
@@ -712,7 +686,7 @@ function A.panels()
   return out
 end
 
--- ---- fog (the only weather DCS can change during a mission). vis 0 = no fog.
+-- set the fog, 0 is none
 function A.fog(vis, thick)
   if not world.weather or not world.weather.setFogVisibilityDistance then return "nofog" end
   if vis <= 0 then
@@ -728,23 +702,14 @@ end
 return "ok"
 """;
 
-    /// <summary>Snapshot call. Returns "noinit" if the mission restarted and Init must run again.</summary>
+    // returns "noinit" if the mission restarted
     public static string Snap(double ax0, double ax1, double az0, double az1, double gx0, double gx1, double gz0, double gz1, bool ground) =>
         $"if not larpSync then return \"noinit\" end return larpSync.snap({N(ax0)},{N(ax1)},{N(az0)},{N(az1)},{N(gx0)},{N(gx1)},{N(gz0)},{N(gz1)},{(ground ? "true" : "false")})";
 
-    /// <summary>One static object for <see cref="Statics"/>.</summary>
-    /// <param name="Coalition">DCS coalition: 0 neutral, 1 red, 2 blue.</param>
-    /// <param name="X">DCS x (north).</param>
-    /// <param name="Z">DCS z (east).</param>
-    /// <param name="HeadingRad">DCS map heading in radians.</param>
-    /// <param name="Damage">0..1 how damaged the Arma unit is (DCS shows smoke, then fire).</param>
-    /// <param name="Glide">A ground vehicle or soldier: moved smoothly between updates instead of once per update.</param>
-    /// <param name="Vx">DCS velocity north, m/s (for Glide).</param>
-    /// <param name="Vz">DCS velocity east, m/s (for Glide).</param>
+    // coalition is 0 neutral, 1 red, 2 blue, and glide is for things that move
     public sealed record Static(string Name, string Type, int Coalition, double X, double Z, double HeadingRad, bool Dead = false,
         double Damage = 0, bool Glide = false, double Vx = 0, double Vz = 0);
 
-    /// <summary>Places/moves/removes the statics so DCS shows exactly this list.</summary>
     public static string Statics(IEnumerable<Static> list)
     {
         var sb = new StringBuilder("if not larpSync then return \"noinit\" end return larpSync.statics({");
@@ -761,20 +726,16 @@ return "ok"
         return sb.Append("})").ToString();
     }
 
-    /// <summary>Weapons in flight, impacts, guns firing and deaths since the last call.</summary>
     public const string WSnap = "if not larpSync or not larpSync.wsnap then return \"noinit\" end return larpSync.wsnap()";
 
-    /// <summary>An explosion for <see cref="Combat"/>: DCS x/z, height above ground, power in kg.</summary>
+    // power is in kg
     public sealed record Boom(double X, double Z, double Agl, double Power);
-    /// <summary>A laser spot (Kind 0, with Code) or IR pointer (Kind 1) for <see cref="Combat"/>.</summary>
+    // kind is 0 for a laser, 1 for an ir pointer
     public sealed record SpotInfo(string Key, int Kind, string Source, double X, double Y, double Z, int Code);
-    /// <summary>A smoke marker: Colour 0 green, 1 red, 2 white, 3 orange, 4 blue.</summary>
+    // colour is 0 green, 1 red, 2 white, 3 orange, 4 blue
     public sealed record SmokeInfo(double X, double Z, int Colour);
 
-    /// <summary>
-    /// One call for everything Arma did to DCS since last time: explosions, hits on DCS units, smoke, and the full
-    /// current list of laser/IR spots (null = leave the spots as they are).
-    /// </summary>
+    // if spots is null we leave the lasers alone
     public static string Combat(IReadOnlyList<Boom> booms, IReadOnlyList<(string UnitId, double Power)> hits,
         IReadOnlyList<SmokeInfo> smoke, IReadOnlyList<SpotInfo>? spots, IReadOnlyList<string>? kills = null)
     {
@@ -793,20 +754,17 @@ return "ok"
         return sb.Append("return 0").ToString();
     }
 
-    /// <summary>An IR strobe for <see cref="Strobes"/>. Source: the copy wearing it ("" = lying on the ground).</summary>
+    // source is who's wearing it, "" if its on the ground
     public sealed record StrobeInfo(string Key, string Source, double X, double Z, double Agl);
 
-    /// <summary>Blinks exactly these IR strobes in DCS.</summary>
     public static string Strobes(IEnumerable<StrobeInfo> list) =>
         "if not larpSync or not larpSync.strobes then return \"noinit\" end return larpSync.strobes({" +
         string.Join(",", list.Select(s => $"{{{Str(s.Key)},{Str(s.Source)},{N(s.X)},{N(s.Z)},{N(s.Agl)}}}")) + "})";
 
-    /// <summary>An Arma marker as F10 drawing for <see cref="Marks"/>. Coalition -1 everyone, 0 neutral, 1 red, 2 blue.
-    /// Kind 0 mark (1 point), 1 line, 2 circle (centre + Radius), 3 quad (4 corners). Points are DCS (x, z).</summary>
+    // kind is 0 mark, 1 line, 2 circle, 3 quad, and coalition -1 means everyone
     public sealed record MarkDraw(string Name, string Signature, int Coalition, int Kind, string Text,
         IReadOnlyList<(double X, double Z)> Points, double Radius, double[] Rgba, bool Filled);
 
-    /// <summary>Makes the F10 map show exactly these Arma markers.</summary>
     public static string Marks(IEnumerable<MarkDraw> list)
     {
         var sb = new StringBuilder("if not larpSync or not larpSync.marks then return \"noinit\" end return larpSync.marks({");
@@ -817,27 +775,23 @@ return "ok"
         return sb.Append("})").ToString();
     }
 
-    /// <summary>F10 marks placed by players: {id, coalition, text, lat, lon, author}.</summary>
     public const string Panels = "if not larpSync or not larpSync.panels then return \"noinit\" end return larpSync.panels()";
 
-    /// <summary>DCS's own statics inside a DCS box.</summary>
     public static string DcsStatics(double minX, double maxX, double minZ, double maxZ) =>
         $"if not larpSync or not larpSync.dstatics then return \"noinit\" end return larpSync.dstatics({N(minX)},{N(maxX)},{N(minZ)},{N(maxZ)})";
 
-    /// <summary>Leaves a wreck of a DCS static.</summary>
     public static string KillStatic(string name) =>
         "if not larpSync or not larpSync.killStatic then return 0 end return larpSync.killStatic(" + Str(name) + ")";
 
-    /// <summary>Sets DCS fog: visibility in metres (0 = no fog) and thickness in metres.</summary>
+    // in metres, 0 visibility means no fog
     public static string Fog(double visibility, double thickness) =>
         $"if not larpSync or not larpSync.fog then return \"noinit\" end return larpSync.fog({N(visibility)},{N(thickness)})";
 
-    /// <summary>Removes every static larpSync placed.</summary>
     public const string Clear = "if larpSync then return larpSync.clear() end return 0";
 
     private static string N(double d) => d.ToString("0.###", CultureInfo.InvariantCulture);
 
-    /// <summary>A Lua string literal.</summary>
+    // make it safe to put in lua
     public static string Str(string s)
     {
         var sb = new StringBuilder("\"");

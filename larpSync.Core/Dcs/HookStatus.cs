@@ -2,25 +2,15 @@ using System.Text.Json;
 
 namespace larpSync.Core.Dcs;
 
-/// <summary>
-/// What the larpSync DCS hook (Scripts\Hooks\larpSync-hook.lua) last wrote to Saved Games\DCS\larpSync\status.json.
-/// </summary>
-/// <param name="Name">Your DCS player name ("" when not in a mission).</param>
-/// <param name="UnitId">The DCS unit you're in (same id the sync sends to Arma), "" if none.</param>
-/// <param name="Seat">0 front seat, 1 back seat...</param>
-/// <param name="ArmaAddress">"host:port" from the DCS server's larpSync-AutoConnect hook, "" if none.</param>
-/// <param name="MissionFile">The .miz DCS has loaded.</param>
-/// <param name="LoadId">Counts mission loads; on a DCS server, with <paramref name="WantPatch"/> the hook asks for
-/// that load to be replaced by a copy with Arma's time and weather (see <see cref="MissionPatch"/>).</param>
-/// <param name="Folder">The Saved Games\DCS folder this was read from.</param>
+// reads what larpSync-hook.lua wrote to status.json
 public sealed record HookStatus(string Name, bool Multiplayer, bool Server, string UnitId, int Seat, int Side,
     string Mission, string ArmaAddress, string ArmaKey, DateTime Written, string MissionFile = "", int LoadId = 0,
     bool WantPatch = false, string Folder = "")
 {
-    /// <summary>Written in the last 15 seconds (DCS is running a mission with the hook).</summary>
+    // was it written in the last 15 seconds?
     public bool IsCurrent => DateTime.UtcNow - Written < TimeSpan.FromSeconds(15);
 
-    /// <summary>Reads the newest status.json (Saved Games\DCS or DCS.openbeta, or <paramref name="savedGames"/>). Null if none.</summary>
+    // returns null if there isnt one
     public static HookStatus? Read(string? savedGames = null)
     {
         try
