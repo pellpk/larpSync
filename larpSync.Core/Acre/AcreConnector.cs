@@ -164,10 +164,18 @@ public sealed class AcreConnector : IAsyncDisposable
     }
 
     // 0 to 1
-    public void SetVolume(int radio, double volume) { _volume[Index(radio)] = Math.Clamp(volume, 0, 1); Publish(); }
+    public void SetVolume(int radio, double volume)
+    {
+        _volume[Index(radio)] = Math.Clamp(volume, 0, 1);
+        Publish();
+    }
 
     // -1 left, 0 both, 1 right
-    public void SetEar(int radio, int ear) { _ear[Index(radio)] = Math.Sign(ear); Publish(); }
+    public void SetEar(int radio, int ear)
+    {
+        _ear[Index(radio)] = Math.Sign(ear);
+        Publish();
+    }
 
     // returns false if the radio isnt ready
     public bool StartTransmit(int radio)
@@ -205,12 +213,17 @@ public sealed class AcreConnector : IAsyncDisposable
                  nextMute = DateTime.MinValue, nextTry = DateTime.MinValue;
         while (!ct.IsCancellationRequested)
         {
-            var now = DateTime.UtcNow;
+            DateTime now = DateTime.UtcNow;
             if (!_arma.Connected && _armaState == LinkState.Connected)
             {
                 _armaState = LinkState.Error;
                 _armaDetail = "Lost the Arma server, reconnecting";
-                lock (_lock) { _proxyNetId = ""; Array.Fill(_radioIds, ""); _found = false; }
+                lock (_lock)
+                {
+                    _proxyNetId = "";
+                    Array.Fill(_radioIds, "");
+                    _found = false;
+                }
                 StopTransmit();
             }
             if (!_ts.Connected && _tsState == LinkState.Connected)
@@ -230,11 +243,15 @@ public sealed class AcreConnector : IAsyncDisposable
             if (_arma.Connected && now >= nextJoin)
             {
                 nextJoin = now.AddSeconds(3);
-                var hook = HookStatus.Read(_s.DcsSavedGames);
+                HookStatus? hook = HookStatus.Read(_s.DcsSavedGames);
                 if (hook is { IsCurrent: true })
                 {
                     // in singleplayer the hook gives the wrong name, so get it from grpc
-                    if (_s.PilotName.Trim() == "" && hook.UnitId != "" && hook.Name != "" && hook.Name != _pilot) { Say($"Pilot name is now {hook.Name}"); _pilot = hook.Name; }
+                    if (_s.PilotName.Trim() == "" && hook.UnitId != "" && hook.Name != "" && hook.Name != _pilot)
+                    {
+                        Say($"Pilot name is now {hook.Name}");
+                        _pilot = hook.Name;
+                    }
                     _unitId = hook.UnitId;
                 }
                 else _unitId = "";
@@ -242,19 +259,35 @@ public sealed class AcreConnector : IAsyncDisposable
                 if (_unitId == "" && now >= _nextGrpc)
                 {
                     _nextGrpc = now.AddSeconds(10);
-                    var (gid, gname) = await PlayerFromDcsAsync(ct);
+                    (string gid, string gname) = await PlayerFromDcsAsync(ct);
                     _grpcUnitId = gid;
-                    if (_s.PilotName.Trim() == "" && gname != "" && gname != _pilot) { Say($"Pilot name is now {gname} (from DCS)"); _pilot = gname; }
+                    if (_s.PilotName.Trim() == "" && gname != "" && gname != _pilot)
+                    {
+                        Say($"Pilot name is now {gname} (from DCS)");
+                        _pilot = gname;
+                    }
                 }
                 if (_unitId == "") _unitId = _grpcUnitId;
-                if (_cockpitActive && _cockpit.Latest is { IsCurrent: false }) { CockpitStopped(); Say("Cockpit radios stopped (out of the aircraft?)"); }
+                if (_cockpitActive && _cockpit.Latest is { IsCurrent: false })
+                {
+                    CockpitStopped();
+                    Say("Cockpit radios stopped (out of the aircraft?)");
+                }
                 TrySend("acre_join", _pilot, _unitId);
             }
             if (_ts.Connected)
             {
-                if (now >= nextPing) { nextPing = now.AddSeconds(1.5); _ts.Send("ping"); }
-                if (_proxyNetId != "" && now >= nextId) { nextId = now.AddSeconds(3); _ts.Send("getClientID", _proxyNetId, "larpsync"); }
-                var channel = string.Join(",", _channel);
+                if (now >= nextPing)
+                {
+                    nextPing = now.AddSeconds(1.5);
+                    _ts.Send("ping");
+                }
+                if (_proxyNetId != "" && now >= nextId)
+                {
+                    nextId = now.AddSeconds(3);
+                    _ts.Send("getClientID", _proxyNetId, "larpsync");
+                }
+                string channel = string.Join(",", _channel);
                 if (_channel[2] != "" && channel != _channelSent)
                 {
                     // move us into the arma players' channel (it moves us back when we disconnect)
@@ -279,13 +312,21 @@ public sealed class AcreConnector : IAsyncDisposable
             _pilot = _s.PilotName.Trim();
             if (_pilot == "")
             {
-                var hook = HookStatus.Read(_s.DcsSavedGames);
-                if (hook is { IsCurrent: true }) { _pilot = hook.Name; _unitId = hook.UnitId; }
+                HookStatus? hook = HookStatus.Read(_s.DcsSavedGames);
+                if (hook is { IsCurrent: true })
+                {
+                    _pilot = hook.Name;
+                    _unitId = hook.UnitId;
+                }
             }
             if (_pilot == "" || _unitId == "")
             {
-                var (gid, gname) = await PlayerFromDcsAsync(ct);
-                if (gid != "") { _grpcUnitId = gid; _unitId = gid; }
+                (string gid, string gname) = await PlayerFromDcsAsync(ct);
+                if (gid != "")
+                {
+                    _grpcUnitId = gid;
+                    _unitId = gid;
+                }
                 if (gname != "" && _s.PilotName.Trim() == "") _pilot = gname;
             }
             if (_pilot == "") _pilot = await PilotNameFromDcsAsync(ct);
@@ -298,7 +339,12 @@ public sealed class AcreConnector : IAsyncDisposable
             _armaState = LinkState.Connecting;
             _armaDetail = $"Connecting to {_s.ArmaHost}:{_s.ArmaPort}";
             Publish();
-            lock (_lock) { _proxyNetId = ""; Array.Fill(_radioIds, ""); _found = false; }
+            lock (_lock)
+            {
+                _proxyNetId = "";
+                Array.Fill(_radioIds, "");
+                _found = false;
+            }
             await _arma.ConnectAsync(_s.ArmaHost, _s.ArmaPort, _s.ArmaKey, "acre", _pilot, ct);
             _arma.Send("acre_join", _pilot, _unitId);
             for (int i = 0; i < RadioCount; i++) _arma.Send("acre_freq", i + 1, _freq[i]);
@@ -306,7 +352,12 @@ public sealed class AcreConnector : IAsyncDisposable
             _armaDetail = "Waiting for the server to hand out radios";
             Say($"Connected to the Arma server as {_pilot}");
         }
-        catch (AuthenticationException) { _armaState = LinkState.Error; _armaDetail = "Wrong Arma password"; Say(_armaDetail); }
+        catch (AuthenticationException)
+        {
+            _armaState = LinkState.Error;
+            _armaDetail = "Wrong Arma password";
+            Say(_armaDetail);
+        }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
         catch (Exception e)
         {
@@ -320,11 +371,11 @@ public sealed class AcreConnector : IAsyncDisposable
     {
         try
         {
-            using var dcs = new DcsLink();
+            using DcsLink dcs = new DcsLink();
             await dcs.ConnectAsync(_s.DcsHost, _s.DcsPort, ct);
-            var json = await dcs.EvalAsync(
+            string json = await dcs.EvalAsync(
                 "local u = world.getPlayer() if not u then return '' end return tostring(u:getID()) .. '|' .. (u:getPlayerName() or '')", ct);
-            var text = JsonSerializer.Deserialize<string>(json) ?? "";
+            string text = JsonSerializer.Deserialize<string>(json) ?? "";
             int bar = text.IndexOf('|');
             if (bar < 1) return ("", "");
             return (text[..bar], text[(bar + 1)..]);
@@ -336,10 +387,10 @@ public sealed class AcreConnector : IAsyncDisposable
     {
         try
         {
-            using var dcs = new DcsLink();
+            using DcsLink dcs = new DcsLink();
             await dcs.ConnectAsync(_s.DcsHost, _s.DcsPort, ct);
-            var json = await dcs.EvalAsync("local u = world.getPlayer() return u and u:getPlayerName() or ''", ct);
-            var name = JsonSerializer.Deserialize<string>(json) ?? "";
+            string json = await dcs.EvalAsync("local u = world.getPlayer() return u and u:getPlayerName() or ''", ct);
+            string name = JsonSerializer.Deserialize<string>(json) ?? "";
             if (name != "") Say($"Read pilot name from DCS: {name}");
             return name;
         }
@@ -386,13 +437,17 @@ public sealed class AcreConnector : IAsyncDisposable
     private void OnCockpit(CockpitInfo c)
     {
         if (!_s.UseCockpitRadios) return;
-        if (!c.IsCurrent) { CockpitStopped(); return; }
+        if (!c.IsCurrent)
+        {
+            CockpitStopped();
+            return;
+        }
         if (!_cockpitActive) Say($"Following your cockpit radios ({c.Aircraft})");
         _cockpitActive = true;
         _selected = c.Selected;
         for (int i = 0; i < RadioCount; i++)
         {
-            var r = i + 1 < c.Radios.Count ? c.Radios[i + 1] : null; // radio 0 is the intercom
+            CockpitRadio? r = i + 1 < c.Radios.Count ? c.Radios[i + 1] : null; // radio 0 is the intercom
             _names[i] = r == null || r.Off ? "" : r.Name;
             _usable[i] = r is { UsableInAcre: true };
             _cockpitVolume[i] = r?.Volume ?? 1;
@@ -416,7 +471,11 @@ public sealed class AcreConnector : IAsyncDisposable
         if (c.CockpitPtt)
         {
             if (c.Ptt && !_cockpitTx) _cockpitTx = StartTransmit(c.Selected);
-            else if (!c.Ptt && _cockpitTx) { _cockpitTx = false; StopTransmit(); }
+            else if (!c.Ptt && _cockpitTx)
+            {
+                _cockpitTx = false;
+                StopTransmit();
+            }
         }
         if (_usable[Index(Math.Max(_transmitting, 1))] == false && _transmitting != 0) StopTransmit();
         Publish();
@@ -428,7 +487,11 @@ public sealed class AcreConnector : IAsyncDisposable
         _selected = 0;
         Array.Fill(_usable, true);
         Array.Fill(_names, "");
-        if (_cockpitTx) { _cockpitTx = false; StopTransmit(); }
+        if (_cockpitTx)
+        {
+            _cockpitTx = false;
+            StopTransmit();
+        }
     }
 
     // messages from arma
@@ -445,7 +508,7 @@ public sealed class AcreConnector : IAsyncDisposable
                     if (a[3] is object?[] r)
                         for (int i = 0; i < RadioCount && i < r.Length; i++)
                         {
-                            var id = r[i] as string ?? "";
+                            string id = r[i] as string ?? "";
                             if (id != "" && _radioIds[i] == "") Say($"Radio {i + 1} ready ({id})");
                             _radioIds[i] = id;
                         }
@@ -461,14 +524,14 @@ public sealed class AcreConnector : IAsyncDisposable
                 }
                 break;
             case "acre_rxr" when a.Length >= 4:
-                var tx = a[2] as string ?? "";
-                var heard = (a[3] as object?[] ?? Array.Empty<object?>())
+                string tx = a[2] as string ?? "";
+                (int, double)[] heard = (a[3] as object?[] ?? Array.Empty<object?>())
                     .OfType<object?[]>()
                     .Where(x => x.Length >= 2 && x[0] is double && x[1] is double)
                     .Select(x => ((int)(double)x[0]!, (double)x[1]!))
                     .ToArray();
-                var name = a.Length > 4 ? a[4] as string ?? "" : "";
-                foreach (var s in _speakers.Values)
+                string name = a.Length > 4 ? a[4] as string ?? "" : "";
+                foreach (Speaker s in _speakers.Values)
                     if (string.Equals(s.RadioId, tx, StringComparison.OrdinalIgnoreCase))
                     {
                         s.Heard = heard;
@@ -484,22 +547,22 @@ public sealed class AcreConnector : IAsyncDisposable
     {
         switch (name)
         {
-            case "handleGetClientID" when p.Length >= 2 && int.TryParse(p[0], out var id):
+            case "handleGetClientID" when p.Length >= 2 && int.TryParse(p[0], out int id):
                 if (p[1] == _proxyNetId && _proxyNetId != "") _myTsId = id;
                 else _tsClients[id] = p[1];
                 break;
-            case "remoteStartSpeaking" when p.Length >= 4 && int.TryParse(p[0], out var sid):
+            case "remoteStartSpeaking" when p.Length >= 4 && int.TryParse(p[0], out int sid):
                 // tsId, language, netId, type (1 is radio), radioId
                 if (sid == _myTsId) break;
                 _tsClients[sid] = p[2];
                 _speakers[sid] = new Speaker
                 {
                     NetId = p[2],
-                    Type = int.TryParse(p[3], out var t) ? t : 0,
+                    Type = int.TryParse(p[3], out int t) ? t : 0,
                     RadioId = p.Length > 4 ? p[4].ToLowerInvariant() : "",
                 };
                 break;
-            case "remoteStopSpeaking" when p.Length >= 1 && int.TryParse(p[0], out var stopId):
+            case "remoteStopSpeaking" when p.Length >= 1 && int.TryParse(p[0], out int stopId):
                 _speakers.TryRemove(stopId, out _);
                 break;
         }
@@ -508,20 +571,20 @@ public sealed class AcreConnector : IAsyncDisposable
     // work out who we can hear and mute everyone else
     private void UpdateSpeakers(DateTime now, bool fullMuteList)
     {
-        var audible = new HashSet<int>();
-        foreach (var (tsId, s) in _speakers)
+        HashSet<int> audible = new HashSet<int>();
+        foreach ((int tsId, Speaker s) in _speakers)
         {
             if (s.Type == 1 && s.RadioId != "" && _arma.Connected && (now - s.LastAsk).TotalMilliseconds > 400)
             {
                 s.LastAsk = now;
                 TrySend("acre_rx", s.RadioId, s.NetId);
             }
-            var heard = s.Heard.Where(h => _usable[Index(h.Radio)]).ToArray();
+            (int Radio, double Q)[] heard = s.Heard.Where(h => _usable[Index(h.Radio)]).ToArray();
             if (s.Type == 1 && heard.Length > 0)
             {
                 audible.Add(tsId);
-                var args = new List<object> { "r", tsId, 0, heard.Length };
-                foreach (var (radio, q) in heard)
+                List<object> args = new List<object> { "r", tsId, 0, heard.Length };
+                foreach ((int radio, double q) in heard)
                 {
                     int i = Index(radio);
                     double vol = _volume[i] * (_cockpitActive ? _cockpitVolume[i] : 1);
@@ -536,10 +599,10 @@ public sealed class AcreConnector : IAsyncDisposable
         }
 
         // click when someone starts or stops talking
-        var receiving = new HashSet<int>();
-        foreach (var (tsId, sp) in _speakers)
+        HashSet<int> receiving = new HashSet<int>();
+        foreach ((int tsId, Speaker sp) in _speakers)
             if (audible.Contains(tsId))
-                foreach (var (radio, _) in sp.Heard) receiving.Add(Index(radio));
+                foreach ((int radio, double _) in sp.Heard) receiving.Add(Index(radio));
         if (_s.Beeps)
         {
             foreach (int r in receiving)
@@ -555,14 +618,14 @@ public sealed class AcreConnector : IAsyncDisposable
         _receivingBefore.UnionWith(receiving);
 
         // mute everyone else, we're in a jet
-        var changes = new List<object>();
+        List<object> changes = new List<object>();
         lock (_muted)
         {
-            foreach (var id in _tsClients.Keys)
+            foreach (int id in _tsClients.Keys)
             {
                 if (id == _myTsId) continue;
                 bool mute = !audible.Contains(id);
-                if (fullMuteList || !_muted.TryGetValue(id, out var was) || was != mute)
+                if (fullMuteList || !_muted.TryGetValue(id, out bool was) || was != mute)
                 {
                     _muted[id] = mute;
                     changes.Add(id);
@@ -579,20 +642,24 @@ public sealed class AcreConnector : IAsyncDisposable
     {
         lock (_lock)
         {
-            var radios = new AcreRadio[RadioCount];
+            AcreRadio[] radios = new AcreRadio[RadioCount];
             for (int i = 0; i < RadioCount; i++)
             {
                 double best = 0;
                 string who = "";
                 if (_usable[i])
-                    foreach (var sp in _speakers.Values)
-                        foreach (var (r, q) in sp.Heard)
-                            if (Index(r) == i && q > best) { best = q; who = sp.Name == "" ? "someone" : sp.Name; }
+                    foreach (Speaker sp in _speakers.Values)
+                        foreach ((int r, double q) in sp.Heard)
+                            if (Index(r) == i && q > best)
+                            {
+                                best = q;
+                                who = sp.Name == "" ? "someone" : sp.Name;
+                            }
                 radios[i] = new AcreRadio(i + 1, _radioIds[i] != "", _freq[i], _volume[i], _ear[i], best > 0, best,
                     _cockpitActive ? _names[i] : "", _usable[i] || !_cockpitActive, who);
             }
-            var speakers = radios.Where(r => r.Speaker != "").Select(r => r.Speaker).Distinct().ToList();
-            var dcs = _armaState != LinkState.Connected ? LinkState.Off : _found ? LinkState.Connected : LinkState.Error;
+            List<string> speakers = radios.Where(r => r.Speaker != "").Select(r => r.Speaker).Distinct().ToList();
+            LinkState dcs = _armaState != LinkState.Connected ? LinkState.Off : _found ? LinkState.Connected : LinkState.Error;
             string detail = _tsState != LinkState.Connected ? _tsDetail
                 : _armaState != LinkState.Connected ? _armaDetail
                 : _armaDetail;
@@ -603,7 +670,7 @@ public sealed class AcreConnector : IAsyncDisposable
 
     private void Publish()
     {
-        var s = BuildStatus();
+        AcreStatus s = BuildStatus();
         if (_last != null && Same(_last, s)) return;
         _last = s;
         StatusChanged?.Invoke(s);

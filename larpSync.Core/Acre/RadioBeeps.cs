@@ -43,7 +43,11 @@ internal static class RadioBeeps
         string? resource = null;
         foreach (string r in asm.GetManifestResourceNames())
         {
-            if (r.EndsWith(name + ".b64")) { resource = r; break; }
+            if (r.EndsWith(name + ".b64"))
+            {
+                resource = r;
+                break;
+            }
         }
         List<string> list = new List<string>();
         if (resource == null) return list;

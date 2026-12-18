@@ -24,8 +24,8 @@ internal sealed class AcrePipe : IDisposable
     public void Connect()
     {
         Close();
-        var read = new NamedPipeClientStream(".", FromTs, PipeDirection.InOut);
-        var write = new NamedPipeClientStream(".", ToTs, PipeDirection.InOut);
+        NamedPipeClientStream read = new NamedPipeClientStream(".", FromTs, PipeDirection.InOut);
+        NamedPipeClientStream write = new NamedPipeClientStream(".", ToTs, PipeDirection.InOut);
         try
         {
             read.Connect(1500);
@@ -45,7 +45,7 @@ internal sealed class AcrePipe : IDisposable
         _read = read;
         _write = write;
         _cts = new CancellationTokenSource();
-        var ct = _cts.Token;
+        CancellationToken ct = _cts.Token;
         new Thread(() => ReadLoop(read, ct)) { IsBackground = true, Name = "ACRE pipe read" }.Start();
         new Thread(() => WriteLoop(write, ct)) { IsBackground = true, Name = "ACRE pipe write" }.Start();
     }
@@ -53,8 +53,8 @@ internal sealed class AcrePipe : IDisposable
     // send a message to the plugin
     public void Send(string name, params object[] args)
     {
-        var sb = new StringBuilder(name).Append(':');
-        foreach (var a in args) sb.Append(Format(a)).Append(',');
+        StringBuilder sb = new StringBuilder(name).Append(':');
+        foreach (object a in args) sb.Append(Format(a)).Append(',');
         if (args.Length == 0) sb.Append(',');
         _outbox.Add(sb.ToString());
     }
@@ -69,8 +69,8 @@ internal sealed class AcrePipe : IDisposable
 
     private void ReadLoop(NamedPipeClientStream pipe, CancellationToken ct)
     {
-        var buf = new byte[8192];
-        var msg = new MemoryStream();
+        byte[] buf = new byte[8192];
+        MemoryStream msg = new MemoryStream();
         Exception? error = null;
         try
         {
@@ -80,14 +80,14 @@ internal sealed class AcrePipe : IDisposable
                 if (n == 0) break;
                 msg.Write(buf, 0, n);
                 if (OperatingSystem.IsWindows() && !pipe.IsMessageComplete) continue;
-                var text = Encoding.ASCII.GetString(msg.GetBuffer(), 0, (int)msg.Length).TrimEnd('\0');
+                string text = Encoding.ASCII.GetString(msg.GetBuffer(), 0, (int)msg.Length).TrimEnd('\0');
                 msg.SetLength(0);
                 // could be a few messages at once, so split them
-                foreach (var one in text.Split('\0', StringSplitOptions.RemoveEmptyEntries))
+                foreach (string one in text.Split('\0', StringSplitOptions.RemoveEmptyEntries))
                 {
                     int colon = one.IndexOf(':');
                     if (colon < 1) continue;
-                    var p = one[(colon + 1)..].Split(',');
+                    string[] p = one[(colon + 1)..].Split(',');
                     if (p.Length > 0 && p[^1] == "") p = p[..^1];
                     Message?.Invoke(one[..colon], p);
                 }
@@ -102,9 +102,9 @@ internal sealed class AcrePipe : IDisposable
     {
         try
         {
-            foreach (var m in _outbox.GetConsumingEnumerable(ct))
+            foreach (string m in _outbox.GetConsumingEnumerable(ct))
             {
-                var bytes = Encoding.ASCII.GetBytes(m);
+                byte[] bytes = Encoding.ASCII.GetBytes(m);
                 pipe.Write(bytes, 0, bytes.Length);
                 pipe.Flush();
             }
@@ -118,8 +118,10 @@ internal sealed class AcrePipe : IDisposable
         _cts?.Cancel();
         _cts = null;
         while (_outbox.TryTake(out _)) { }
-        _read?.Dispose(); _read = null;
-        _write?.Dispose(); _write = null;
+        _read?.Dispose();
+        _read = null;
+        _write?.Dispose();
+        _write = null;
     }
 
     public void Dispose() => Close();
