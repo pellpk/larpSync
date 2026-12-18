@@ -1,12 +1,8 @@
-/*
-    The firing sound of a DCS gun, for the Arma model showing that aircraft: [[sound files], seconds between shots].
-    Uses the model's own cannon (so a modded A-10 sounds like that mod's GAU-8), else a vanilla cannon of the
-    same calibre. Works with both newer sound sets and older sound arrays.
-*/
+// finds the sound for a dcs gun, returns [[sound files], seconds between shots]
 params ["_vehicle", "_cal"];
 private _cfgW = configFile >> "CfgWeapons";
 
-// the model's cannon: a pilot weapon firing bullets/shells that hit hard (20 mm and up; rifle/MG rounds are far below 30)
+// use the aircraft's own cannon (20 mm and up)
 private _weapon = "";
 {
     private _mag = (getArray (_cfgW >> _x >> "magazines")) param [0, ""];
@@ -30,7 +26,7 @@ private _addFile = {
         _files pushBackUnique _f;
     };
 };
-// newer weapons: sound sets -> sound shaders -> sample files (the close-range shaders)
+// newer weapons
 {
     {
         private _shader = configFile >> "CfgSoundShaders" >> _x;
@@ -39,7 +35,7 @@ private _addFile = {
         };
     } forEach (getArray (configFile >> "CfgSoundSets" >> _x >> "soundShaders"));
 } forEach (getArray (_m >> "StandardSound" >> "soundSetShot"));
-// older weapons: begin1/begin2... or sound[]
+// older weapons
 if (_files isEqualTo []) then {
     {
         private _s = getArray (_m >> "StandardSound" >> _x);

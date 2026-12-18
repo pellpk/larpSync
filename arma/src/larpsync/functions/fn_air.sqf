@@ -1,26 +1,11 @@
-/*
-    larpSync air: DCS aircraft as real Arma aircraft (server only).
-
-    Every DCS plane/helicopter becomes a real, crewed Arma vehicle of the matching type that the server keeps exactly
-    where DCS says it is. Because it's a real vehicle on a real side:
-        - Arma AI (air defence, AA soldiers, other aircraft) can see, lock and shoot it
-        - damage to it goes to DCS instead of breaking the Arma copy
-        - cTab tracks it on the BFT like any other friendly aircraft, under its DCS callsign
-        - when the DCS pilot fires his gun, the Arma copy fires its own gun (same rate, rounds, sound, tracers)
-
-    Called as [mode, args] call larpSync_fnc_air:
-        "init"     server, postInit
-        "frame"    server, every frame: create/move/remove the aircraft, fire guns
-        "fire"     server: [DCS key, firing]  start/stop the gun
-        "gun"      any: [vehicle] -> [weapon, turret path, fire mode] of its main gun, or [] if none
-*/
+// dcs aircraft as real arma ones, so ai can shoot them and they show up in ctab. only runs on the server
 params ["_mode", ["_args", []]];
 
 switch (_mode) do {
 
     case "init": {
-        larpSync_air = createHashMap;          // DCS key -> [vehicle, group, [weapon, turret, mode], dead]
-        larpSync_airFiring = createHashMap;    // DCS key -> true while its gun is firing
+        larpSync_air = createHashMap; // dcs key to [vehicle, group, [weapon, turret, mode], dead]
+        larpSync_airFiring = createHashMap; // true while its shooting
         larpSync_airAmmo = 0;
         addMissionEventHandler ["EachFrame", {["frame"] call larpSync_fnc_air}];
     };
@@ -61,7 +46,7 @@ switch (_mode) do {
             if !(_cls isKindOf "Air") then {continue};
             private _e = larpSync_air getOrDefault [_key, []];
 
-            // ---- new: a real crewed aircraft on the DCS unit's side
+            // new aircraft
             if (_e isEqualTo []) then {
                 if (_dead) then {continue};
                 private _v = createVehicle [_cls, ASLToAGL _pos, [], 0, "FLY"];
@@ -75,7 +60,7 @@ switch (_mode) do {
                 (crew _v) joinSilent _grp;
                 if (_name != "") then {_grp setGroupIdGlobal [_name]};
                 _grp setBehaviourStrong "CARELESS";
-                _grp setCombatMode "BLUE";                    // never shoots on its own, only when DCS fires
+                _grp setCombatMode "BLUE"; // only shoots when dcs does
                 {
                     private _u = _x;
                     _u setVariable ["larpSync_proxy", true, true];
@@ -83,8 +68,7 @@ switch (_mode) do {
                     {_u disableAI _x} forEach ["MOVE", "PATH", "TARGET", "AUTOTARGET", "AUTOCOMBAT", "FSM"];
                 } forEach crew _v;
                 _v engineOn true;
-                // damage goes to DCS, the copy itself never breaks. Explosions big enough to be copied into DCS
-                // already hurt the jet there, so only the rest (gunfire, small missiles) is reported here.
+                // send the damage to dcs instead. big explosions already got copied over, so skip those
                 _v addEventHandler ["HandleDamage", {
                     params ["_v", "", "_dmg", "", "_ammo", "_hitIndex"];
                     private _old = [_v getHitIndex _hitIndex, damage _v] select (_hitIndex < 0);
@@ -104,7 +88,7 @@ switch (_mode) do {
             _e params ["_v", "_grp", "_gun", "_wreck"];
             if (_wreck) then {continue};
 
-            // ---- shot down in DCS: let it fall as a wreck
+            // it died in dcs, so let it fall
             if (_dead || {!alive _v}) then {
                 _e set [3, true];
                 _v removeAllEventHandlers "HandleDamage";
@@ -115,14 +99,14 @@ switch (_mode) do {
                 continue;
             };
 
-            // ---- follow DCS (extrapolated to now from the last update)
+            // move it to where dcs says it is
             private _dt = (_now - _t) max 0 min 1;
             _v setPosASL (_pos vectorAdd (_vel vectorMultiply _dt));
             _v setVectorDirAndUp [_dir, _up];
             _v setVelocity _vel;
             if (_refill) then {_v setVehicleAmmo 1};
 
-            // ---- gun: the aircraft's own gun, fired the same way a player's trigger does
+            // fire its gun
             if (_key in larpSync_airFiring && {_gun isNotEqualTo []}) then {
                 _gun params ["_weapon", "_turret", "_fm"];
                 private _u = [_v turretUnit _turret, driver _v] select (_turret isEqualTo [-1]);
@@ -130,7 +114,7 @@ switch (_mode) do {
             };
         } forEach larpSync_dcs;
 
-        // ---- gone from DCS (or the wreck timed out): remove
+        // gone from dcs, so delete it
         {
             if !(_x in larpSync_dcs) then {
                 _y params ["_v", "_grp"];

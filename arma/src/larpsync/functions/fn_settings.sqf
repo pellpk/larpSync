@@ -1,8 +1,4 @@
-/*
-    larpSync server settings. With CBA loaded they appear under Options > Addon Options > larpSync (server tab),
-    so a server admin never has to touch a mission. Without CBA the defaults below are used, and a mission can
-    still override them by setting the same variables in its init.sqf.
-*/
+// settings for the cba menu, without cba you set them in init.sqf
 if !(isClass (configFile >> "CfgPatches" >> "cba_settings")) exitWith {};
 
 [

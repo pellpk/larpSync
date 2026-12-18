@@ -1,34 +1,10 @@
-/*
-    larpSync server side: starts the extension, reads what the apps send, picks an Arma model for each DCS
-    type, shares the DCS units with every player, and sends Arma's units to the apps once a second.
-
-    App -> Arma (one SQF array per line; the extension puts "<app id>|" in front of each):
-        ["join"] / ["bye"]                         added by the extension when an app connects / leaves
-        ["hello", "role", "name", "version"]
-        ["type", "DCS type", "kind", [Arma classes], [keywords], [stand-ins]]     once per DCS type
-        ["u", "id", "DCS type", side, [x,y,zASL], [dir], [up], [velocity], "name", height above ground, health 0..1,
-            landing gear 1 down .. 0 up (-1 unknown), afterburner 0..1, lights 1 navigation + 2 landing]
-        ["gone", "id"]
-        ["clear"]
-        ["acre_join", ...] / ["acre_freq", ...] / ["acre_rx", ...]     pilot radio, see fn_acre.sqf
-        ["wl", ...] / ["wx", ...] / ["guns", ...] / ["dead", ...] / ["dk", ...]   weapons and damage, see fn_combat.sqf
-    Arma -> apps:
-        ["hello", "larpSync <mod version>", worldName, missionName, time, "ACRE version"]
-        ["cls", "class", "display name", "kind", [parent classes]]       once per class (again when an app joins)
-        ["a", id, "man|car|apc|tank|heli|plane|boat|static", side, [x,y,zASL], dir, "class", "name", isPlayer, dead]
-        ["tick", time, units sent]
-    side: 0 east (red), 1 west (blue), 2 independent, 3 civilian, -1 other.
-
-    Picking a model for a DCS type: the first loaded class from the app's list (preferring one of the same
-    side), else any loaded vehicle whose class or display name contains one of the keywords (that is how
-    CUP and other mods get picked up), else the first loaded stand-in, else a vanilla vehicle of the same kind.
-*/
-sleep 1;                                                    // let the mission's init.sqf change the settings first
+// starts the dll, reads what the apps send, and sends them arma's units
+// side is 0 east, 1 west, 2 independent, 3 civilian, -1 other
+sleep 1; // let init.sqf change the settings first
 private _port = floor (missionNamespace getVariable ["larpSync_port", 50150]);
 private _bind = ["127.0.0.1", "0.0.0.0"] select (missionNamespace getVariable ["larpSync_remote", false]);
 private _key = missionNamespace getVariable ["larpSync_key", ""];
-// The DLL stays loaded until the server process quits, so a #restart after changing the settings would keep the
-// old port/address/key. uiNamespace lives as long as the process too: it remembers what the DLL was started with.
+// the dll stays loaded after a #restart, so remember what we started it with
 private _want = [_port, _bind, _key];
 private _had = uiNamespace getVariable ["larpSync_started", []];
 if (_had isNotEqualTo [] && {_had isNotEqualTo _want}) then {
@@ -49,14 +25,14 @@ private _now = {[time, serverTime] select isMultiplayer};
 private _acre = getText (configFile >> "CfgPatches" >> "acre_main" >> "versionStr");
 private _hello = "larpSync " + getText (configFile >> "CfgPatches" >> "larpSync" >> "versionStr");
 diag_log format ["larpSync: this is %1", _hello];
-larpSync_dcs = createHashMap;                                // "app:id" -> [key, class, side, pos, dir, up, vel, name, t, agl, health, dead, gear, afterburner, lights]
+larpSync_dcs = createHashMap; // [key, class, side, pos, dir, up, vel, name, t, agl, health, dead, gear, afterburner, lights]
 larpSync_state = [0, []];
-larpSync_types = createHashMap;                              // DCS type -> [kind, classes, keywords, stand-ins]
-larpSync_resolved = createHashMap;                           // "DCS type|side" -> Arma class
+larpSync_types = createHashMap; // dcs type to [kind, classes, keywords, stand-ins]
+larpSync_resolved = createHashMap; // the arma class we picked for each dcs type
 larpSync_clsSent = createHashMap;
-larpSync_acre = createHashMap;                               // app -> pilot proxy, see fn_acre.sqf
+larpSync_acre = createHashMap; // pilots' radio soldiers (fn_acre)
 larpSync_nextId = missionNamespace getVariable ["larpSync_nextId", 0];
-larpSync_fallback = createHashMapFromArray [             // vanilla, always loaded; by side 0..3
+larpSync_fallback = createHashMapFromArray [ // vanilla stuff if nothing else is loaded, one for each side
     ["plane",  ["O_Plane_CAS_02_dynamicLoadout_F", "B_Plane_CAS_01_dynamicLoadout_F", "I_Plane_Fighter_03_dynamicLoadout_F", "C_Plane_Civil_01_F"]],
     ["heli",   ["O_Heli_Light_02_unarmed_F", "B_Heli_Transport_01_F", "I_Heli_Transport_02_F", "C_Heli_Light_01_civil_F"]],
     ["tank",   ["O_MBT_02_cannon_F", "B_MBT_01_cannon_F", "I_MBT_03_cannon_F", "O_MBT_02_cannon_F"]],
@@ -79,11 +55,11 @@ private _kindOf = {
     if (_c isKindOf "LandVehicle") exitWith {"car"};
     ""
 };
-private _group = {                                          // kinds that may stand in for each other
+private _group = { // kinds that are close enough to swap
     params ["_k"];
     if (_k in ["tank", "apc", "car", "static"]) then {"land"} else {_k}
 };
-private _buildIndex = {                                     // every placeable vehicle, built the first time keywords are needed
+private _buildIndex = { // every vehicle in the game, only made when we need it
     larpSync_index = [];
     {
         private _c = configName _x;
@@ -102,7 +78,7 @@ private _resolve = {
     private _hit = larpSync_resolved getOrDefault [_rk, ""];
     if (_hit != "") exitWith {_hit};
     (larpSync_types getOrDefault [_type, ["plane", [], [], []]]) params ["_kind", "_exact", "_keys", "_stand"];
-    private _pick = {                                       // first loaded class, preferring the unit's side
+    private _pick = { // first one thats loaded, try to match the side
         params ["_list"];
         private _ok = _list select {
             isClass (configFile >> "CfgVehicles" >> _x) && {getNumber (configFile >> "CfgVehicles" >> _x >> "scope") >= 1}
@@ -133,7 +109,7 @@ private _resolve = {
     diag_log format ["larpSync: DCS %1 (side %2) shown as %3", _type, _side, _c];
     _c
 };
-private _forget = {                                         // drop everything one app sent
+private _forget = { // delete everything an app sent
     params ["_app"];
     private _p = _app + ":";
     {if ((_x find _p) == 0) then {larpSync_dcs deleteAt _x}} forEach (keys larpSync_dcs);
@@ -141,11 +117,11 @@ private _forget = {                                         // drop everything o
 
 private _apps = 0;
 private _nextPub = 0; private _nextSend = 0; private _nextStatus = 0; private _nextFast = 0; private _nextCombat = 0;
-larpSync_movers = [];                                        // [vehicle, id, kind, side, class] for the fast updates
-larpSync_walkers = [];                                       // same for infantry on foot
+larpSync_movers = []; // vehicles to send fast updates for
+larpSync_walkers = []; // same for infantry
 
 while {true} do {
-    // ---- what the apps sent
+    // read what the apps sent
     for "_i" from 1 to 400 do {
         private _raw = ("larpSync" callExtension ["poll", []]) select 0;
         if (_raw isEqualTo "") exitWith {};
@@ -158,7 +134,7 @@ while {true} do {
             case "u": {
                 _a params ["", "_id", "_type", "_side", "_pos", "_dir", "_up", "_vel", ["_name", ""], ["_agl", 1000], ["_life", 1], ["_gear", -1], ["_ab", 0], ["_lights", 0]];
                 private _k = format ["%1:%2", _app, _id];
-                if ((larpSync_dcs getOrDefault [_k, []]) param [11, false]) then {continue};     // already a wreck
+                if ((larpSync_dcs getOrDefault [_k, []]) param [11, false]) then {continue}; // already a wreck
                 larpSync_dcs set [_k, [_k, [_type, _side] call _resolve, _side, _pos, _dir, _up, _vel, _name, call _now, _agl, _life, false, _gear, _ab, _lights]];
             };
             case "type": {
@@ -169,7 +145,7 @@ while {true} do {
             };
             case "gone": {
                 private _k = format ["%1:%2", _app, _a select 1];
-                if !((larpSync_dcs getOrDefault [_k, []]) param [11, false]) then {larpSync_dcs deleteAt _k};   // wrecks stay a while
+                if !((larpSync_dcs getOrDefault [_k, []]) param [11, false]) then {larpSync_dcs deleteAt _k}; // leave wrecks for a bit
             };
             case "wtype";
             case "wl";
@@ -186,7 +162,7 @@ while {true} do {
             case "acre_rx";
             case "acre_cm": {["msg", [_app, _a]] call larpSync_fnc_acre};
             case "join": {
-                larpSync_clsSent = createHashMap;            // the new app needs every class described again
+                larpSync_clsSent = createHashMap; // new app, so it needs all the classes again
                 "larpSync" callExtension ["send", [["hello", _hello, worldName, missionName, call _now, _acre]]];
                 diag_log format ["larpSync: app %1 connected", _app];
             };
@@ -194,13 +170,13 @@ while {true} do {
         };
     };
 
-    // ---- DCS units nobody has updated for 20 s are gone
+    // havent heard about it in 20 seconds? its gone
     private _t = call _now;
     {
         if (_t - (_y select 8) > 20) then {larpSync_dcs deleteAt _x};
     } forEach +larpSync_dcs;
 
-    // ---- ACRE radios for the DCS pilots, 10 times a second (the units themselves are moved by fn_units)
+    // pilots' radios, 10 times a second
     if (time > _nextPub) then {
         _nextPub = time + 0.1;
         larpSync_state = [_t, values larpSync_dcs];
@@ -213,14 +189,14 @@ while {true} do {
     };
     ["lasers"] call larpSync_fnc_combat;
 
-    // ---- how many apps are connected
+    // how many apps are connected
     if (time > _nextStatus) then {
         _nextStatus = time + 1;
         ["status"] call larpSync_fnc_acre;
         _apps = (parseSimpleArray (("larpSync" callExtension ["status", []]) select 0)) param [1, 0];
     };
 
-    // ---- Arma's units to the apps, once a second (each vehicle once, with its crew inside)
+    // send arma's units, once a second
     if (_apps > 0 && {time > _nextSend}) then {
         _nextSend = time + 1;
         private _done = [];
@@ -248,14 +224,14 @@ while {true} do {
             };
             private _side = [east, west, independent, civilian] find (side group _x);
             _v setVariable ["larpSync_side", _side];
-            // down (unconscious, ACE or vanilla revive): DCS shows him lying like a casualty until he's up again
+            // unconscious, so show him lying down in dcs
             private _down = _v == _x && {lifeState _x == "INCAPACITATED" || {_x getVariable ["ACE_isUnconscious", false]}};
             "larpSync" callExtension ["send", [["a", _id, _kind, _side, getPosASL _v, getDir _v, _cls, name _x, isPlayer _x, _down, velocity _v, (round ((damage _v) * 100)) / 100]]];
             if !(_kind in ["man", "plane", "heli", "boat", "static"]) then {_movers pushBack [_v, _id, _kind, _side, _cls]};
             if (_kind == "man") then {_walkers pushBack [_v, _id, _kind, _side, _cls]};
             _sent = _sent + 1;
         } forEach allUnits;
-        // empty vehicles (e.g. dropped by Zeus as targets): on the side their config says
+        // empty vehicles go on whatever side their config says
         {
             if (!alive _x || {_x in _done} || {crew _x isNotEqualTo []} || {!(_x isKindOf "LandVehicle")}
                 || {_x getVariable ["larpSync_proxy", false]}) then {continue};
@@ -281,7 +257,7 @@ while {true} do {
         } forEach vehicles;
         larpSync_movers = _movers;
         larpSync_walkers = _walkers;
-        // destroyed vehicles (5 minutes) and dead soldiers (3 minutes) that were sent while alive, so DCS shows them
+        // keep sending dead stuff for a few minutes so dcs shows the wreck
         {
             private _id = _x getVariable ["larpSync_id", -1];
             if (_id < 0) then {continue};
@@ -296,12 +272,12 @@ while {true} do {
         "larpSync" callExtension ["send", [["tick", _t, _sent]]];
     };
 
-    // ---- moving ground vehicles and infantry 30 times a second in between
+    // moving stuff gets sent 30 times a second
     if (_apps > 0 && {time > _nextFast}) then {
         _nextFast = (_nextFast + 1 / 30) max (time - 0.03);
         {
             _x params ["_v", "_id", "_kind", "_side", "_cls"];
-            // once more when it stops, so DCS stops it there too and doesn't wait for the next full update
+            // send it once more when it stops, so it stops in dcs too
             private _moving = vectorMagnitude (velocity _v) > ([0.5, 0.2] select (_kind == "man"));
             if (!alive _v || {_kind == "man" && {vehicle _v != _v}} || {!_moving && {!(_v getVariable ["larpSync_moving", false])}}) then {continue};
             _v setVariable ["larpSync_moving", _moving];

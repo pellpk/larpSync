@@ -1,28 +1,4 @@
-/*
-    larpSync ACRE2 link: gives every DCS pilot running the larpSync app a hidden "proxy" soldier on the Arma
-    server. The proxy carries six real ACRE PRC-117F radios and is moved to the pilot's DCS aircraft, so
-    Arma players hear the pilot through ACRE's own radio and signal model, and ACRE's own channel
-    matching (including mods that replace it, like the MPU-5 with its ROIP bridge) decides what the
-    pilot can hear.
-
-    Called as [mode, args] call larpSync_fnc_acre. Modes:
-        "init"   every machine, postInit: registers the radio-ID callback (needs ACRE + CBA)
-        "radio"  every machine: ACRE handed out a radio ID for a proxy
-        "msg"    server: a line from an app  [app, array]
-        "bye"    server: an app left         [app]
-        "tick"   server: once a second-ish   []
-
-    App -> Arma:
-        ["acre_join", "pilot name", "DCS unit id"]   (again every few seconds; matched to the DCS aircraft by unit
-                                                     id, so back-seaters work too, else by name)
-        ["acre_freq", radio 1-6, MHz]
-        ["acre_rx", "transmitting radio id", "speaker netId"]
-        ["acre_cm", flares dropped, chaff dropped]   (the pilot's jet just used countermeasures)
-    Arma -> apps (every app gets every line; the app id says who it is for):
-        ["acre_proxy", app, "proxy netId", [6 radio ids], found in DCS, "aircraft", [6 x MHz], "problem",
-         ["TS channel name", "TS channel password", "server name"]]     (the app moves the pilot's TeamSpeak there)
-        ["acre_rxr", app, "transmitting radio id", [[radio 1-6, signal 0..1], ...], "speaker name"]
-*/
+// gives every dcs pilot a hidden soldier with 6 radios that follows their jet around, so acre works for them
 #define RADIO "ACRE_PRC117F"
 #define COUNT 6
 #define EMPTY_IDS ["", "", "", "", "", ""]
@@ -40,9 +16,7 @@ switch (_mode) do {
         ["larpSync_acreRadio", {["radio", _this] call larpSync_fnc_acre}] call CBA_fnc_addEventHandler;
     };
 
-    // ACRE's server gave out a unique radio class for one of our proxies. ACRE normally does the
-    // bookkeeping below in its own client callback, which only runs for the local player, so we do it
-    // ourselves on every machine.
+    // acre only does this for the local player, so do it ourselves
     case "radio": {
         _args params ["_unit", "_class"];
         _class = toLower _class;
@@ -59,14 +33,14 @@ switch (_mode) do {
             acre_sys_server_masterIdTable setVariable [_class, [_unit, _unit]];
         };
         _unit removeItem RADIO;
-        (backpackContainer _unit) addItemCargoGlobal [_class, 1];      // cargo ignores the backpack's weight limit
+        (backpackContainer _unit) addItemCargoGlobal [_class, 1]; // cargo ignores the weight limit
         private _app = _unit getVariable ["larpSync_app", ""];
         private _p = larpSync_acre getOrDefault [_app, createHashMap];
         private _radios = _p getOrDefault ["radios", EMPTY_IDS];
         private _slot = _radios find "";
         if (_slot < 0) exitWith {diag_log format ["larpSync: ACRE gave a spare radio %1 to %2", _class, _unit]};
         _radios set [_slot, _class];
-        // Wait so every machine has created the radio's data before ACRE's data events for it arrive.
+        // give every machine a sec to make the radio first
         [{
             params ["_class", "_unit", "_app", "_slot"];
             private _preset = [RADIO] call acre_sys_data_fnc_getRadioPresetName;
@@ -79,8 +53,7 @@ switch (_mode) do {
         }, [_class, _unit, _app, _slot], 2] call CBA_fnc_waitAndExecute;
     };
 
-    // put a proxy radio on the pilot's frequency (ACRE's "operational" overlay on the current channel,
-    // the same thing the 117F's keypad does when you type a frequency in)
+    // set the frequency, same as typing it into the 117F
     case "tune": {
         _args params ["_app", "_slot"];
         private _p = larpSync_acre getOrDefault [_app, createHashMap];
@@ -118,7 +91,7 @@ switch (_mode) do {
                     _u allowDamage false;
                     _u setCaptive true;
                     _u disableAI "ALL";
-                    _u hideObjectGlobal true;               // simulation stays on: without it players never get its position
+                    _u hideObjectGlobal true; // leave this on or players never see it move
                     removeBackpackGlobal _u;
                     _u addBackpackGlobal "B_Carryall_cbr";
                     _u setVariable ["larpSync_proxy", true, true];
@@ -150,7 +123,7 @@ switch (_mode) do {
                 private _p = larpSync_acre getOrDefault [_app, createHashMap];
                 if !(_p getOrDefault ["found", false]) exitWith {};
                 private _veh = ((larpSync_units getOrDefault [_p getOrDefault ["key", ""], []]) param [0, objNull]);
-                // Arma launchers don't tell flares from chaff: one burst per salvo of either
+                // arma doesnt know flares from chaff, so just fire one burst
                 if (!isNull _veh) then {["cm", [_veh, ((_flares max _chaff) min 8)]] call larpSync_fnc_units};
             };
             case "acre_rx": {
@@ -160,9 +133,7 @@ switch (_mode) do {
         };
     };
 
-    // Which of the pilot's radios hear a transmission, and how well. ACRE decides the channel match;
-    // ACRE's terrain signal model only runs on players' PCs, so the strength here is a plain
-    // distance / radio-horizon estimate (fine for aircraft, which see over most terrain).
+    // what radios can hear this, and how well? acre's signal stuff only runs on players, so we just go off distance
     case "rx": {
         _args params ["_app", "_tx", "_netId"];
         private _p = larpSync_acre getOrDefault [_app, createHashMap];
@@ -211,14 +182,14 @@ switch (_mode) do {
             _ids,
             _p getOrDefault ["found", false], _p getOrDefault ["type", ""], _p getOrDefault ["freqs", NO_FREQS],
             ["", "your aircraft isn't reaching Arma (is the DCS sync running?)"] select !(_p getOrDefault ["found", false]),
-            [                                              // ACRE's TeamSpeak channel, as ACRE itself sends it
+            [ // acre's teamspeak channel
                 missionNamespace getVariable ["acre_sys_core_ts3ChannelName", ""],
                 missionNamespace getVariable ["acre_sys_core_ts3ChannelPassword", ""],
                 toString ((toArray serverName) select {_x < 127})
             ]]]];
     };
 
-    // follow the pilot's DCS aircraft (by pilot name), tell each app how its proxy is doing
+    // move everyone's soldier to their jet
     case "tick": {
         {
             private _app = _x;
@@ -228,7 +199,7 @@ switch (_mode) do {
             private _name = toLower (_p getOrDefault ["name", ""]);
             private _unitId = _p getOrDefault ["unitId", ""];
             private _hit = [];
-            if (_unitId != "") then {                     // larpSync_dcs keys are "<sync app>:<DCS unit id>"
+            if (_unitId != "") then { // keys look like "app:unit id"
                 private _tail = ":" + _unitId;
                 private _n = count _tail;
                 {
@@ -241,13 +212,13 @@ switch (_mode) do {
                 } forEach larpSync_dcs;
             };
             if (_hit isNotEqualTo []) then {
-                // ride along with the Arma copy of the aircraft, so every PC has the radios where the jet is
+                // stick them to the jet so the radios are in the right place for everyone
                 private _veh = ((larpSync_units getOrDefault [_hit select 0, []]) param [0, objNull]);
                 private _type = getText (configFile >> "CfgVehicles" >> (_hit select 1) >> "displayName");
                 private _pilot = _p getOrDefault ["name", ""];
                 if (!isNull _veh && {alive _veh}) then {
                     if (attachedTo _u != _veh) then {detach _u; _u attachTo [_veh, [0, 0, 0]]};
-                    // the jet goes by the name the pilot set in larpSync (cTab, group name), not DCS's "New callsign"
+                    // use the name from the app, not dcs's "New callsign"
                     if (_pilot != "" && {(_veh getVariable ["cTab_groupId", ""]) != _pilot}) then {
                         _veh setVariable ["cTab_groupId", _pilot, true];
                         (group _veh) setGroupIdGlobal [_pilot];

@@ -1,21 +1,4 @@
-/*
-    larpSync world: map markers both ways, and Arma's time/weather to DCS.
-
-    Called as [mode, args] call larpSync_fnc_world:
-        "init"        server, postInit
-        "tick"        server, every server loop
-        "msg"         server: a line from an app  [app, array]
-        "clientInit"  players, postInit
-        "clientTick"  players, every frame
-
-    Arma -> apps:
-        ["mk", [[name, side (-1 everyone), kind, text, points, [a, b], dir, [r,g,b,a], filled], ...]]
-            Player-placed map markers (incl. cTab/BCE ones) in global, side and command chat. Sent when they change.
-            kind 0 icon (points = [x, y]), 1 line (points = [x1, y1, x2, y2, ...]), 2 ellipse, 3 rectangle.
-        ["env", [year, month, day, hour, minute], overcast, fog, fog decay, fog base, rain]   every 10 seconds
-    App -> Arma:
-        ["dmk", [[id, [Arma sides that see it], coalition, text, [x, y], author], ...]]   DCS F10 map marks
-*/
+// map markers both ways, and sends arma's time and weather to dcs
 params ["_mode", ["_args", []]];
 
 switch (_mode) do {
@@ -28,7 +11,7 @@ switch (_mode) do {
         larpSync_objNext = 0;
         larpSync_objLast = [];
         larpSync_objId = 0;
-        larpSync_dstatics = createHashMap;       // DCS static name -> Arma object standing in for it
+        larpSync_dstatics = createHashMap; // dcs object to our copy of it
     };
 
     case "msg": {
@@ -37,7 +20,7 @@ switch (_mode) do {
             larpSync_dmarks = _a select 1;
             if (isMultiplayer) then {publicVariable "larpSync_dmarks"};
         };
-        // DCS's own statics (FARPs, tents, HESCO...): [[name, Arma class, [x, y], dir, dead], ...], the whole list each time
+        // dcs's own objects, always the full list
         if ((_a select 0) == "ds") then {
             private _seen = [];
             {
@@ -52,7 +35,7 @@ switch (_mode) do {
                     _o setPosATL [_xy select 0, _xy select 1, 0];
                     _o setVectorUp surfaceNormal (getPosATL _o);
                     _o setVariable ["larpSync_dstatic", _name, true];
-                    // destroyed in Arma: tell DCS to leave a wreck there too
+                    // someone blew it up, so tell dcs
                     _o addEventHandler ["Killed", {
                         params ["_o"];
                         if !(_o getVariable ["larpSync_dcsDead", false]) then {
@@ -70,7 +53,7 @@ switch (_mode) do {
     };
 
     case "tick": {
-        // ---- objects placed in Zeus or Eden (walls, HESCO, tents, containers...) -> DCS statics, every 5 seconds
+        // send stuff placed in zeus or eden to dcs, every 5 seconds
         if (time > larpSync_objNext) then {
             larpSync_objNext = time + 5;
             private _list = [];
@@ -82,7 +65,7 @@ switch (_mode) do {
                     _list pushBack [_id, typeOf _x, getPosASL _x, round getDir _x, alive _x];
                 };
             } forEach ((allMissionObjects "Static") + ((allMissionObjects "ThingX") select {
-                // containers and some mods' barriers are "things", but so is every crate and bit of debris
+                // containers count as "things", but so does every bit of junk
                 private _c = toLower typeOf _x;
                 (["cargo", "container", "hesco", "barrier", "sandbag", "bagfence", "bagbunker", "tent", "camonet", "cncblock"] findIf {_x in _c}) >= 0
             }));
@@ -92,17 +75,17 @@ switch (_mode) do {
             };
         };
 
-        // ---- player map markers -> DCS
+        // send player markers to dcs
         if (time > larpSync_mkNext) then {
             larpSync_mkNext = time + 2;
             private _list = [];
             {
                 private _m = _x;
-                // "_USER_DEFINED #owner/id/channel" (Arma) and "..._DEFINED #owner/id/.../channel" (cTab/BCE)
+                // ctab names its markers a bit differently
                 if !("_DEFINED #" in _m) then {continue};
                 private _parts = (_m select [(_m find "#") + 1]) splitString "/";
                 private _channel = parseNumber (_parts select -1);
-                if !(_channel in [0, 1, 2]) then {continue};           // global, side, command; not group/vehicle/direct
+                if !(_channel in [0, 1, 2]) then {continue}; // only global, side and command
                 private _side = -1;
                 if (_channel > 0) then {
                     private _owner = parseNumber (_parts select 0);
@@ -129,7 +112,7 @@ switch (_mode) do {
             };
         };
 
-        // ---- time and weather -> DCS (fog follows live, the rest is used when the DCS mission loads)
+        // send time and weather to dcs
         if (time > larpSync_envNext) then {
             larpSync_envNext = time + 10;
             fogParams params ["_fog", "_decay", "_base"];
@@ -138,11 +121,11 @@ switch (_mode) do {
     };
 
     case "clientInit": {
-        larpSync_dmarkShown = createHashMap;       // DCS mark id -> Arma marker name
+        larpSync_dmarkShown = createHashMap; // dcs marker to arma marker
         larpSync_dmarkNext = 0;
     };
 
-    // ---- DCS F10 marks -> this player's map (and cTab, which draws map markers)
+    // put dcs markers on the map
     case "clientTick": {
         if (time < larpSync_dmarkNext) exitWith {};
         larpSync_dmarkNext = time + 1;
