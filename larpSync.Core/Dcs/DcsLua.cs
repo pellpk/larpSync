@@ -7,7 +7,7 @@ namespace larpSync.Core.Dcs;
 // lua that runs inside the dcs mission
 public static class DcsLua
 {
-    // the lua itself is in larpSync.lua, it gets built into the dll
+    // lua is now in larpSync.lua!
     public static readonly string Init = LoadLua();
 
     private static string LoadLua()
