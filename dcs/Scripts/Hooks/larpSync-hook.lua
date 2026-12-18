@@ -27,6 +27,7 @@ local udp = socket.udp()
 udp:settimeout(0)
 
 -- the DCS server's larpSync-AutoConnect hook sends this privately to each player
+local SERVER_ID = 1
 local AUTOCONNECT = "^larpSync Running @ ([%w%.%-_:]+)%s*(%S*)"
 
 local function esc(s)
@@ -111,6 +112,7 @@ function larpSync.onPlayerChangeSlot(id)
   if id == net.get_my_player_id() then safe(true) end
 end
 function larpSync.onChatMessage(message, from)
+  if from ~= SERVER_ID then return end      -- thanks srs for the code
   local address, key = tostring(message or ""):match(AUTOCONNECT)
   if address then
     armaAddress, armaKey = address, key or ""
