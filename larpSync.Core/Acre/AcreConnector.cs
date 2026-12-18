@@ -613,6 +613,14 @@ public sealed class AcreConnector : IAsyncDisposable
     // work out who we can hear and mute everyone else
     private void UpdateSpeakers(DateTime now, bool fullMuteList)
     {
+        HashSet<int> audible = PlaySpeakers(now);
+        PlayClicks(audible);
+        MuteEveryoneElse(audible, fullMuteList);
+    }
+
+    // play everyone on our radios, returns who we can hear
+    private HashSet<int> PlaySpeakers(DateTime now)
+    {
         HashSet<int> audible = new HashSet<int>();
         foreach ((int tsId, Speaker s) in _speakers)
         {
@@ -639,8 +647,12 @@ public sealed class AcreConnector : IAsyncDisposable
                 _ts.Send("updateSpeakingData", "m", tsId, 0);
             }
         }
+        return audible;
+    }
 
-        // click when someone starts or stops talking
+    // click when someone starts or stops talking
+    private void PlayClicks(HashSet<int> audible)
+    {
         HashSet<int> receiving = new HashSet<int>();
         foreach ((int tsId, Speaker sp) in _speakers)
             if (audible.Contains(tsId))
@@ -658,8 +670,11 @@ public sealed class AcreConnector : IAsyncDisposable
         }
         _receivingBefore.Clear();
         _receivingBefore.UnionWith(receiving);
+    }
 
-        // mute everyone else, we're in a jet
+    // mute everyone else, we're in a jet
+    private void MuteEveryoneElse(HashSet<int> audible, bool fullMuteList)
+    {
         List<object> changes = new List<object>();
         lock (_muted)
         {
