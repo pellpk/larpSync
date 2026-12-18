@@ -44,6 +44,7 @@ public sealed class AcreConnector : IAsyncDisposable
     private readonly AcrePipe _ts = new();
     private CancellationTokenSource? _cts;
     private Task? _task;
+    private Task? _pingTask;
     private readonly object _lock = new();
 
     // what the arma server told us
@@ -90,6 +91,9 @@ public sealed class AcreConnector : IAsyncDisposable
         public (int Radio, double Q)[] Heard = Array.Empty<(int, double)>();
     }
 
+    // when to do each thing next
+    private DateTime _nextTry, _nextJoin, _nextId, _nextMute;
+
     private LinkState _armaState = LinkState.Off, _tsState = LinkState.Off;
     private string _armaDetail = "", _tsDetail = "";
     private AcreStatus? _last;
@@ -122,6 +126,7 @@ public sealed class AcreConnector : IAsyncDisposable
         if (_s.UseCockpitRadios && !_cockpit.Start())
             Say($"Couldn't listen for cockpit radios on port {CockpitRadios.Port} (is another larpSync running?)");
         _task = Task.Run(() => RunAsync(_cts.Token));
+        _pingTask = Task.Run(() => PingLoop(_cts.Token));
         return Task.CompletedTask;
     }
 
@@ -131,7 +136,9 @@ public sealed class AcreConnector : IAsyncDisposable
         try { StopTransmit(); } catch { }
         _cts?.Cancel();
         if (_task != null) { try { await _task; } catch { } }
+        if (_pingTask != null) { try { await _pingTask; } catch { } }
         _task = null;
+        _pingTask = null;
         try { _ts.Close(); } catch { }
         try { _cockpit.Dispose(); } catch { }
         try { await _arma.DisconnectAsync(); } catch { }
@@ -205,104 +212,139 @@ public sealed class AcreConnector : IAsyncDisposable
     // app slider times the cockpit knob
     private double RadioVolume(int i) => _volume[i] * (_cockpitActive ? _cockpitVolume[i] : 1);
 
-    // main loop, kinda shitty ngl, does way too much
-
+    // main loop
     private async Task RunAsync(CancellationToken ct)
     {
-        DateTime nextJoin = DateTime.MinValue, nextPing = DateTime.MinValue, nextId = DateTime.MinValue,
-                 nextMute = DateTime.MinValue, nextTry = DateTime.MinValue;
+        _nextTry = DateTime.MinValue;
+        _nextJoin = DateTime.MinValue;
+        _nextId = DateTime.MinValue;
+        _nextMute = DateTime.MinValue;
         while (!ct.IsCancellationRequested)
         {
             DateTime now = DateTime.UtcNow;
-            if (!_arma.Connected && _armaState == LinkState.Connected)
-            {
-                _armaState = LinkState.Error;
-                _armaDetail = "Lost the Arma server, reconnecting";
-                lock (_lock)
-                {
-                    _proxyNetId = "";
-                    Array.Fill(_radioIds, "");
-                    _found = false;
-                }
-                StopTransmit();
-            }
-            if (!_ts.Connected && _tsState == LinkState.Connected)
-            {
-                _tsState = LinkState.Error;
-                _tsDetail = "Lost the ACRE plugin (TeamSpeak closed?), reconnecting";
-                _speakers.Clear();
-                Say(_tsDetail);
-            }
-            if (now >= nextTry)
-            {
-                nextTry = now.AddSeconds(4);
-                if (!_arma.Connected) await ConnectArmaAsync(ct);
-                if (!_ts.Connected) ConnectTs();
-            }
-
-            if (_arma.Connected && now >= nextJoin)
-            {
-                nextJoin = now.AddSeconds(3);
-                HookStatus? hook = HookStatus.Read(_s.DcsSavedGames);
-                if (hook is { IsCurrent: true })
-                {
-                    // in singleplayer the hook gives the wrong name, so get it from grpc
-                    if (_s.PilotName.Trim() == "" && hook.UnitId != "" && hook.Name != "" && hook.Name != _pilot)
-                    {
-                        Say($"Pilot name is now {hook.Name}");
-                        _pilot = hook.Name;
-                    }
-                    _unitId = hook.UnitId;
-                }
-                else _unitId = "";
-                // no slots in singleplayer, so ask dcs what we're flying
-                if (_unitId == "" && now >= _nextGrpc)
-                {
-                    _nextGrpc = now.AddSeconds(10);
-                    (string gid, string gname) = await PlayerFromDcsAsync(ct);
-                    _grpcUnitId = gid;
-                    if (_s.PilotName.Trim() == "" && gname != "" && gname != _pilot)
-                    {
-                        Say($"Pilot name is now {gname} (from DCS)");
-                        _pilot = gname;
-                    }
-                }
-                if (_unitId == "") _unitId = _grpcUnitId;
-                if (_cockpitActive && _cockpit.Latest is { IsCurrent: false })
-                {
-                    CockpitStopped();
-                    Say("Cockpit radios stopped (out of the aircraft?)");
-                }
-                TrySend("acre_join", _pilot, _unitId);
-            }
-            if (_ts.Connected)
-            {
-                if (now >= nextPing)
-                {
-                    nextPing = now.AddSeconds(1.5);
-                    _ts.Send("ping");
-                }
-                if (_proxyNetId != "" && now >= nextId)
-                {
-                    nextId = now.AddSeconds(3);
-                    _ts.Send("getClientID", _proxyNetId, "larpsync");
-                }
-                string channel = string.Join(",", _channel);
-                if (_channel[2] != "" && channel != _channelSent)
-                {
-                    // move us into the arma players' channel (it moves us back when we disconnect)
-                    _channelSent = channel;
-                    _ts.Send("setTs3ChannelDetails", _channel[0], _channel[1], _channel[2]);
-                    Say("Asked TeamSpeak to move into the Arma server's channel");
-                }
-                UpdateSpeakers(now, now >= nextMute);
-                if (now >= nextMute) nextMute = now.AddSeconds(5);
-            }
-            else if (_transmitting != 0) _transmitting = 0;
-
+            CheckConnections();
+            await ReconnectAsync(now, ct);
+            await SendPilotAsync(now, ct);
+            UpdateTeamSpeak(now);
             Publish();
             try { await Task.Delay(100, ct); } catch (OperationCanceledException) { }
         }
+    }
+
+    // keeps the acre plugin awake, has its own loop so it doesnt get stuck waiting for arma
+    private async Task PingLoop(CancellationToken ct)
+    {
+        while (!ct.IsCancellationRequested)
+        {
+            if (_ts.Connected) _ts.Send("ping");
+            try { await Task.Delay(1500, ct); } catch (OperationCanceledException) { }
+        }
+    }
+
+    // did arma or teamspeak drop?
+    private void CheckConnections()
+    {
+        if (!_arma.Connected && _armaState == LinkState.Connected)
+        {
+            _armaState = LinkState.Error;
+            _armaDetail = "Lost the Arma server, reconnecting";
+            lock (_lock)
+            {
+                _proxyNetId = "";
+                Array.Fill(_radioIds, "");
+                _found = false;
+            }
+            StopTransmit();
+        }
+        if (!_ts.Connected && _tsState == LinkState.Connected)
+        {
+            _tsState = LinkState.Error;
+            _tsDetail = "Lost the ACRE plugin (TeamSpeak closed?), reconnecting";
+            _speakers.Clear();
+            Say(_tsDetail);
+        }
+    }
+
+    // try again every 4 seconds
+    private async Task ReconnectAsync(DateTime now, CancellationToken ct)
+    {
+        if (now < _nextTry) return;
+        _nextTry = now.AddSeconds(4);
+        if (!_arma.Connected) await ConnectArmaAsync(ct);
+        if (!_ts.Connected) ConnectTs();
+    }
+
+    // tell arma who we are and what we're flying, every 3 seconds
+    private async Task SendPilotAsync(DateTime now, CancellationToken ct)
+    {
+        if (!_arma.Connected || now < _nextJoin) return;
+        _nextJoin = now.AddSeconds(3);
+        await UpdatePilotAsync(now, ct);
+        if (_cockpitActive && _cockpit.Latest is { IsCurrent: false })
+        {
+            CockpitStopped();
+            Say("Cockpit radios stopped (out of the aircraft?)");
+        }
+        TrySend("acre_join", _pilot, _unitId);
+    }
+
+    // grab our name and unit id from the hook, or from dcs if the hook doesnt know
+    private async Task UpdatePilotAsync(DateTime now, CancellationToken ct)
+    {
+        HookStatus? hook = HookStatus.Read(_s.DcsSavedGames);
+        if (hook is { IsCurrent: true })
+        {
+            // in singleplayer the hook gives the wrong name, so get it from grpc
+            if (_s.PilotName.Trim() == "" && hook.UnitId != "" && hook.Name != "" && hook.Name != _pilot)
+            {
+                Say($"Pilot name is now {hook.Name}");
+                _pilot = hook.Name;
+            }
+            _unitId = hook.UnitId;
+        }
+        else _unitId = "";
+
+        // no slots in singleplayer, so ask dcs what we're flying
+        if (_unitId == "" && now >= _nextGrpc)
+        {
+            _nextGrpc = now.AddSeconds(10);
+            (string gid, string gname) = await PlayerFromDcsAsync(ct);
+            _grpcUnitId = gid;
+            if (_s.PilotName.Trim() == "" && gname != "" && gname != _pilot)
+            {
+                Say($"Pilot name is now {gname} (from DCS)");
+                _pilot = gname;
+            }
+        }
+        if (_unitId == "") _unitId = _grpcUnitId;
+    }
+
+    // everything we send to the acre plugin
+    private void UpdateTeamSpeak(DateTime now)
+    {
+        if (!_ts.Connected)
+        {
+            _transmitting = 0;
+            return;
+        }
+        if (_proxyNetId != "" && now >= _nextId)
+        {
+            _nextId = now.AddSeconds(3);
+            _ts.Send("getClientID", _proxyNetId, "larpsync");
+        }
+        JoinChannel();
+        UpdateSpeakers(now, now >= _nextMute);
+        if (now >= _nextMute) _nextMute = now.AddSeconds(5);
+    }
+
+    // move us into the arma players' channel (it moves us back when we disconnect)
+    private void JoinChannel()
+    {
+        string channel = string.Join(",", _channel);
+        if (_channel[2] == "" || channel == _channelSent) return;
+        _channelSent = channel;
+        _ts.Send("setTs3ChannelDetails", _channel[0], _channel[1], _channel[2]);
+        Say("Asked TeamSpeak to move into the Arma server's channel");
     }
 
     private async Task ConnectArmaAsync(CancellationToken ct)
