@@ -3,13 +3,10 @@ using System.Text;
 
 namespace larpSync.Core.Sqf;
 
-/// <summary>
-/// Reads and writes SQF arrays as text, the format the Arma side uses on the wire (one array per line).
-/// Values are double, string, bool, null (nil) or nested object?[] arrays.
-/// </summary>
+// reads and writes sqf arrays
 public static class SqfArray
 {
-    /// <summary>Writes values as an SQF array, e.g. Write("u", 17, new[]{1.0, 2.0}) → ["u",17,[1,2]].</summary>
+    // Write("u", 17, true) turns into ["u",17,true]
     public static string Write(params object?[] values)
     {
         var sb = new StringBuilder();
@@ -45,7 +42,7 @@ public static class SqfArray
     private static string Num(double d) =>
         double.IsFinite(d) ? d.ToString("0.######", CultureInfo.InvariantCulture) : "0";
 
-    /// <summary>Parses one SQF array, e.g. a line from Arma. Throws FormatException on malformed text.</summary>
+    // throws if its broken
     public static object?[] Parse(string text)
     {
         int i = 0;
@@ -55,7 +52,6 @@ public static class SqfArray
         return arr;
     }
 
-    /// <summary>Like Parse, but returns false instead of throwing.</summary>
     public static bool TryParse(string text, out object?[] values)
     {
         try { values = Parse(text); return true; }
@@ -94,7 +90,7 @@ public static class SqfArray
                 if (i >= t.Length) throw new FormatException("unclosed string");
                 if (t[i] == q)
                 {
-                    if (i + 1 < t.Length && t[i + 1] == q) { sb.Append(q); i += 2; continue; }   // doubled quote
+                    if (i + 1 < t.Length && t[i + 1] == q) { sb.Append(q); i += 2; continue; } // two quotes in a row is just one quote
                     i++; return sb.ToString();
                 }
                 sb.Append(t[i++]);

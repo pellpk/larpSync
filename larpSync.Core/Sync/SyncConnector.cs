@@ -8,10 +8,8 @@ using larpSync.Core.Mapping;
 
 namespace larpSync.Core;
 
-/// <summary>State of one connection, for the status lights.</summary>
 public enum LinkState { Off, Connecting, Connected, Error }
 
-/// <summary>Settings for <see cref="SyncConnector"/>.</summary>
 public sealed class SyncSettings
 {
     public string DcsHost { get; set; } = "127.0.0.1";
@@ -19,48 +17,36 @@ public sealed class SyncSettings
     public string ArmaHost { get; set; } = "127.0.0.1";
     public int ArmaPort { get; set; } = 50150;
     public string ArmaKey { get; set; } = "";
-    /// <summary>Shown to the Arma server in its log.</summary>
     public string Name { get; set; } = Environment.MachineName;
-    /// <summary>DCS position updates per second for aircraft (ground units update 10 times a second).</summary>
+    // aircraft updates a second
     public int UpdatesPerSecond { get; set; } = 30;
-    /// <summary>How far outside the Arma map DCS aircraft are still sent (km).</summary>
     public double AirMarginKm { get; set; } = 60;
-    /// <summary>Show Arma infantry in DCS (as static soldiers).</summary>
     public bool ArmaInfantryToDcs { get; set; } = true;
-    /// <summary>Show Arma civilian people in DCS. Civilian vehicles always go; DCS has no unarmed person model, so
-    /// civilians would show as armed insurgents.</summary>
+    // off because dcs doesnt have civilians, they'd show up as armed insurgents lmao
     public bool ArmaCiviliansToDcs { get; set; } = false;
-    /// <summary>DCS coalition for Arma's independent side: 1 red, 2 blue, 0 neutral.</summary>
+    // what side independent is in dcs (0 neutral, 1 red, 2 blue)
     public int IndependentCoalition { get; set; } = 1;
-    /// <summary>typemap.json to use (default: the one next to the app).</summary>
+    // if its null we use the one next to the app
     public string? TypeMapPath { get; set; }
-    /// <summary>Saved Games\DCS folder of the DCS this runs next to (null: find it). On a DCS server, used to give
-    /// each mission Arma's time and weather when it loads.</summary>
+    // if its null we find it ourselves
     public string? DcsSavedGames { get; set; }
 }
 
-/// <summary>A snapshot of <see cref="SyncConnector"/>'s state, sent with every change.</summary>
 public sealed record SyncStatus(
     LinkState Dcs, string DcsDetail,
     LinkState Arma, string ArmaDetail,
     string DcsVersion, string ArmaWorld, string ArmaMission,
     int UnitsToArma, int UnitsToDcs)
 {
-    /// <summary>True when the Arma server is running the Bekaa Valley map.</summary>
     public bool IsBekaa => ArmaWorld.Contains("bekaa", StringComparison.OrdinalIgnoreCase);
 }
 
-/// <summary>
-/// Moves units between DCS and Arma: DCS aircraft and vehicles appear in Arma (via the larpSync mod), Arma
-/// units appear in DCS as static objects. Runs where DCS runs: in singleplayer on the pilot's PC, otherwise on
-/// the DCS server. Keeps reconnecting by itself until <see cref="StopAsync"/>.
-/// Events come on a background thread: use Dispatcher.Invoke in WPF.
-/// </summary>
+// moves units between dcs and arma, run it on the pc thats running dcs
 public sealed class SyncConnector : IAsyncDisposable
 {
     private readonly SyncSettings _s;
     private readonly TypeMap _map;
-    // static objects both ways: Arma's (Zeus/Eden placed) as DCS statics, DCS's own as Arma objects
+    // placed objects
     private readonly StaticMap _staticMap = StaticMap.Load();
     private volatile List<(int Id, string Class, ArmaVec Pos, double Dir, bool Dead)> _armaObjs = new();
     private readonly ConcurrentQueue<string> _staticKills = new();
@@ -73,11 +59,11 @@ public sealed class SyncConnector : IAsyncDisposable
     private readonly ArmaLink _arma = new();
     private readonly ConcurrentDictionary<string, ArmaClassInfo> _classes = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentQueue<ArmaUnit> _incoming = new();
-    // Arma's units as last heard: replaced by each once-a-second batch, moving vehicles updated 30 times a second
+    // arma units
     private readonly ConcurrentDictionary<int, ArmaUnit> _armaNow = new();
     private volatile bool _armaDirty;
 
-    // Arma -> DCS combat, collected from Arma's messages and sent with the next update
+    // what arma did, waiting to go to dcs
     private readonly ConcurrentQueue<ArmaBoom> _booms = new();
     private readonly ConcurrentQueue<string> _kills = new();
     private readonly WeaponMap _weapons;
@@ -91,19 +77,14 @@ public sealed class SyncConnector : IAsyncDisposable
     private string _dcsMarksSent = "";
     private int _patchedLoad;
     private string _offeredLoad = "";
-    private readonly Dictionary<string, string> _spPatched = new(StringComparer.OrdinalIgnoreCase);  // mission -> what it was given
+    private readonly Dictionary<string, string> _spPatched = new(StringComparer.OrdinalIgnoreCase); // missions we already patched, and what weather they got
     private volatile bool _sayRestart;
 
     private SyncStatus _status = new(LinkState.Off, "", LinkState.Off, "", "", "", "", 0, 0);
 
-    /// <summary>Raised whenever anything in <see cref="Status"/> changes.</summary>
     public event Action<SyncStatus>? StatusChanged;
-    /// <summary>A human-readable log line (already timestamped).</summary>
     public event Action<string>? Log;
-    /// <summary>
-    /// Singleplayer: the running mission doesn't have Arma's time and weather. Ask the user, and on yes call
-    /// <see cref="PatchSingleplayerMission"/>. Args: the mission file, and a short "14:30, overcast 60%" summary.
-    /// </summary>
+    // mission has the wrong weather, so ask the user if they want it patched
     public event Action<string, string>? MissionPatchOffer;
 
     public SyncStatus Status => _status;
@@ -120,8 +101,8 @@ public sealed class SyncConnector : IAsyncDisposable
         _arma.UnitReceived += u => _incoming.Enqueue(u);
         _arma.FastUnitReceived += u =>
         {
-            if (!_armaNow.TryGetValue(u.Id, out var old)) return;      // new units come with the next batch
-            _armaNow[u.Id] = u with { Dead = old.Dead, Damage = old.Damage };   // these only come with the batches
+            if (!_armaNow.TryGetValue(u.Id, out var old)) return;
+            _armaNow[u.Id] = u with { Dead = old.Dead, Damage = old.Damage }; // only the full updates have these
             _armaDirty = true;
         };
         _arma.BatchFinished += (_, _) =>
@@ -145,7 +126,7 @@ public sealed class SyncConnector : IAsyncDisposable
         };
     }
 
-    /// <summary>Starts syncing in the background. Returns straight away; watch <see cref="StatusChanged"/>.</summary>
+    // connect, and keep reconnecting if it drops
     public Task StartAsync()
     {
         if (Running) return Task.CompletedTask;
@@ -154,13 +135,11 @@ public sealed class SyncConnector : IAsyncDisposable
         return Task.CompletedTask;
     }
 
-    /// <summary>Stops, removes larpSync's statics from DCS and the DCS units from Arma.</summary>
     public async Task StopAsync()
     {
         if (_cts == null) return;
         _cts.Cancel();
-        // never throws: a cancelled gRPC call ends in an RpcException, not OperationCanceledException, and an
-        // exception here used to take the whole app down when pressing Disconnect
+        // if this throws, the app crashes when you disconnect
         try { if (_task != null) await _task; } catch { }
         try { if (_arma.Connected) _arma.SendClear(); } catch { }
         try { await _dcs.ClearStaticsAsync(); } catch { }
@@ -235,7 +214,7 @@ public sealed class SyncConnector : IAsyncDisposable
 
     private async Task RunAsync(CancellationToken ct)
     {
-        // a new DCS connection is usually a new mission: draw the markers and set the fog again
+        // probably a new mission, so send everything again
         _markers = _markersLast;
         _dstaticsSent = "";
         _fogSent = (-1, -1);
@@ -243,10 +222,10 @@ public sealed class SyncConnector : IAsyncDisposable
         _patchedLoad = 0;
         _armaDirty = true;
 
-        // each call waits for DCS to answer, so these run side by side: one after the other they'd slow each other down
+        // run these at the same time so they dont wait on each other
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
         var all = new[] { UnitsAsync(stop.Token), ArmaUnitsAsync(stop.Token), CombatAndWorldAsync(stop.Token), LasersAsync(stop.Token) };
-        var first = await Task.WhenAny(all);              // only ends when something broke or we're stopping
+        var first = await Task.WhenAny(all); // one only stops if something broke
         stop.Cancel();
         try { await Task.WhenAll(all); } catch { }
         await first;
@@ -260,7 +239,7 @@ public sealed class SyncConnector : IAsyncDisposable
         if (wait > TimeSpan.Zero) await Task.Delay(wait, ct);
     }
 
-    // Arma's units in DCS: whenever something changed. DCS only re-places the statics that moved.
+    // send arma units to dcs
     private async Task ArmaUnitsAsync(CancellationToken ct)
     {
         while (!ct.IsCancellationRequested)
@@ -276,8 +255,7 @@ public sealed class SyncConnector : IAsyncDisposable
         }
     }
 
-    // lasers, IR pointers and strobes go to DCS on their own, as soon as Arma sends them, instead of waiting their turn
-    // behind the units, weapons and markers
+    // lasers get their own loop so nothing slows them down
     private async Task LasersAsync(CancellationToken ct)
     {
         var noBooms = new List<DcsLua.Boom>();
@@ -302,7 +280,7 @@ public sealed class SyncConnector : IAsyncDisposable
                 await Task.Delay(10, ct);
             }
             catch (Exception) when (ct.IsCancellationRequested) { }
-            catch (Exception) { await Delay(1, ct); }       // DCS is gone: UnitsAsync notices too and reconnects
+            catch (Exception) { await Delay(1, ct); } // UnitsAsync will reconnect us
         }
     }
 
@@ -319,7 +297,7 @@ public sealed class SyncConnector : IAsyncDisposable
         {
             if (!_arma.Connected) throw new IOException("Arma connection closed");
             var started = DateTime.UtcNow;
-            // aircraft every update, DCS's own ground units 10 times a second
+            // aircraft every time, ground units 10 times a second
             bool ground = started >= nextGround;
             if (ground) nextGround = started.AddSeconds(0.1);
             var units = await _dcs.SnapAsync(airBox, groundBox, ground, ct);
@@ -361,7 +339,7 @@ public sealed class SyncConnector : IAsyncDisposable
         {
             var started = DateTime.UtcNow;
 
-            // ---- DCS combat -> Arma: weapons in flight, impacts, guns, deaths
+            // send dcs weapons to arma
             var combat = await _dcs.CombatSnapAsync(ct);
             var flying = new List<DcsWeaponForArma>();
             foreach (var w in combat.Flying)
@@ -389,13 +367,13 @@ public sealed class SyncConnector : IAsyncDisposable
             if (guns.Count > 0 || gunsFiring) _arma.SendGuns(guns);
             gunsFiring = guns.Count > 0;
             foreach (var id in combat.Dead) _arma.SendDead(id);
-            // DCS destroyed the copy of an Arma unit: Arma kills the real one if a DCS weapon went off next to it there
+            // dcs killed an arma unit
             foreach (var id in combat.ArmaKilled) _arma.Send("dk", id);
 
-            // ---- Arma combat -> DCS: explosions, hits on DCS units, smoke
+            // send arma weapons to dcs
             await SendCombatToDcsAsync(ct);
 
-            // ---- map markers both ways, fog, mission time (once a second)
+            // markers, fog and time, once a second
             if (started >= nextWorld)
             {
                 nextWorld = started.AddSeconds(1);
@@ -405,7 +383,7 @@ public sealed class SyncConnector : IAsyncDisposable
         }
     }
 
-    // calibre (mm) and real rate of fire of a DCS gun, from its name
+    // calibre (mm) and fire rate
     private static (int Calibre, int Rps) Gun(string name)
     {
         string n = name.ToUpperInvariant();
@@ -445,8 +423,7 @@ public sealed class SyncConnector : IAsyncDisposable
 
     private int Coalition(int armaSide) => armaSide switch { 0 => 1, 1 => 2, 2 => _s.IndependentCoalition, _ => 0 };
 
-    // "os": Arma's placed objects, every few seconds; "sk": an Arma player destroyed the copy of a DCS static;
-    // "st": IR strobes
+    // os is arma's objects, sk is a destroyed dcs object, st is strobes
     private void OnArmaObjects(object?[] a)
     {
         if (a.Length < 2 || a[0] is not string tag) return;
@@ -476,7 +453,7 @@ public sealed class SyncConnector : IAsyncDisposable
         _armaDirty = true;
     }
 
-    // Arma's placed objects as DCS statics (neutral: walls and tents have no side)
+    // send arma's objects to dcs
     private IEnumerable<DcsLua.Static> ObjectStatics()
     {
         foreach (var (id, cls, pos, dir, dead) in _armaObjs)
@@ -490,7 +467,7 @@ public sealed class SyncConnector : IAsyncDisposable
         }
     }
 
-    // DCS's own statics (FARPs, tents, HESCO...) -> Arma, every 5 seconds, only when something changed
+    // send dcs objects to arma if anything changed
     private async Task DcsStaticsToArmaAsync(CancellationToken ct)
     {
         while (_staticKills.TryDequeue(out var name)) await _dcs.KillStaticAsync(name, ct);
@@ -516,11 +493,11 @@ public sealed class SyncConnector : IAsyncDisposable
     {
         await DcsStaticsToArmaAsync(ct);
 
-        // Arma player markers (and cTab/BCE ones) -> F10 map
+        // send arma markers to dcs
         var markers = Interlocked.Exchange(ref _markers, null);
         if (markers != null) await _dcs.SetMarksAsync(markers.Select(ToMarkDraw).OfType<DcsLua.MarkDraw>().ToList(), ct);
 
-        // F10 marks -> Arma map (and cTab)
+        // send dcs markers to arma
         var marks = new List<DcsMarkForArma>();
         foreach (var p in await _dcs.MarkPanelsAsync(ct))
         {
@@ -543,7 +520,7 @@ public sealed class SyncConnector : IAsyncDisposable
         var env = _env;
         if (env == null) return;
 
-        // fog follows Arma live
+        // we can change fog whenever
         var fog = MissionPatch.Fog(env.Fog, env.FogDecay, env.FogBase);
         if (fog != _fogSent)
         {
@@ -553,13 +530,13 @@ public sealed class SyncConnector : IAsyncDisposable
 
         var hs = HookStatus.Read(_s.DcsSavedGames);
 
-        // singleplayer can't load missions, so offer to write Arma's time and weather into the mission file
+        // but not time or clouds, so offer to patch the mission
         if (_sayRestart)
         {
             _sayRestart = false;
             await _dcs.CallAsync("trigger.action.outText('larpSync: Arma\\'s time and weather are in the mission now. Restart the mission to get them.', 20) return 0", ct);
         }
-        // (not a mission started from the editor: DCS runs those from a temp copy, which a restart doesn't reread)
+        // skip if its from the mission editor, dcs runs those from a temp copy
         if (hs is { IsCurrent: true, Multiplayer: false } && hs.MissionFile != "" && File.Exists(hs.MissionFile)
             && !hs.MissionFile.Contains(@"\Temp\", StringComparison.OrdinalIgnoreCase)
             && $"{hs.LoadId}|{hs.MissionFile}" != _offeredLoad && env.Date.Length >= 5)
@@ -574,7 +551,7 @@ public sealed class SyncConnector : IAsyncDisposable
             }
         }
 
-        // time of day, date and clouds: only when a mission has just loaded on a DCS server
+        // only right after a mission loads (and only on a server)
         if (hs is not { IsCurrent: true, Server: true, Multiplayer: true, WantPatch: true } || hs.LoadId == _patchedLoad
             || hs.MissionFile == "" || !File.Exists(hs.MissionFile) || hs.Folder == "") return;
         _patchedLoad = hs.LoadId;
@@ -590,14 +567,11 @@ public sealed class SyncConnector : IAsyncDisposable
         catch (Exception e) { Write("DCS: couldn't give the mission Arma's time and weather: " + e.Message); }
     }
 
-    // time to the quarter hour and clouds to 10%: smaller changes aren't worth a restart
+    // round it so tiny changes dont need a restart
     private static string EnvSignature(ArmaEnv env) =>
         $"{env.Date[0]}-{env.Date[1]}-{env.Date[2]} {env.Date[3]}:{env.Date[4] / 15} {Math.Round(env.Overcast * 10)}";
 
-    /// <summary>
-    /// Writes Arma's time, date and clouds into a singleplayer mission file (the original is backed up once as
-    /// .larpsync-backup.miz next to it) and tells the pilot in DCS to restart the mission.
-    /// </summary>
+    // keep a backup next to the mission
     public bool PatchSingleplayerMission(string missionFile)
     {
         var env = _env;
@@ -664,7 +638,7 @@ public sealed class SyncConnector : IAsyncDisposable
     {
         foreach (var u in units)
         {
-            if (u.Kind is "plane" or "heli" or "boat") continue;          // statics can't fly; no water here
+            if (u.Kind is "plane" or "heli" or "boat") continue; // cant be statics
             if (u.Kind == "man" && !_s.ArmaInfantryToDcs) continue;
             if (u.Side == 3 && u.Kind == "man" && !_s.ArmaCiviliansToDcs) continue;
             if (u.Side < 0) continue;
@@ -674,8 +648,7 @@ public sealed class SyncConnector : IAsyncDisposable
             _classes.TryGetValue(u.Type, out var info);
             string type = _map.ToDcs(u.Type, u.Kind, coalName, info);
             if (type == "") continue;
-            // vehicles and soldiers are moved along their velocity inside DCS (DcsLua's glide); anything else is put a little ahead
-            // along its velocity, so in DCS it's where it is now and not where it was when Arma sent it
+            // dcs moves vehicles and soldiers itself, so put the rest where they should be by now
             bool glide = u.Kind is "car" or "apc" or "tank" or "man";
             double lead = glide ? 0 : LeadSeconds;
             var pos = u.Velocity is { } v ? new ArmaVec(u.Pos.X + v.X * lead, u.Pos.Y + v.Y * lead, u.Pos.Z) : u.Pos;

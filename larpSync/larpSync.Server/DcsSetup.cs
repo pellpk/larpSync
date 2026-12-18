@@ -2,16 +2,12 @@ using Microsoft.Win32;
 
 namespace larpSync.Server;
 
-/// <summary>
-/// Gets a DCS server ready for larpSync, the way the pilot installer does: DCS-gRPC and larpSync's hooks copied into
-/// Saved Games, DCS-gRPC switched on, and the line in DCS's MissionScripting.lua that starts it.
-/// Runs on every start, because DCS updates put MissionScripting.lua back.
-/// </summary>
+// sets up grpc and the hooks on a dcs server, runs every time because dcs updates undo it
 public static class DcsSetup
 {
     private const string GrpcLine = "dofile(lfs.writedir()..[[Scripts\\DCS-gRPC\\grpc-mission.lua]])";
 
-    /// <summary>The DCS Saved Games folder: dedicated server installs first, then normal DCS.</summary>
+    // find the saved games folder (dedicated server first)
     public static string FindSavedGames()
     {
         string root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Saved Games");
@@ -24,7 +20,7 @@ public static class DcsSetup
         return Path.Combine(root, "DCS");
     }
 
-    /// <summary>Where DCS is installed, from its registry entry (dedicated server first), then Steam.</summary>
+    // find where dcs is installed (registry first, then steam)
     public static string FindInstall()
     {
         if (!OperatingSystem.IsWindows()) return "";
@@ -65,7 +61,7 @@ public static class DcsSetup
             return;
         }
 
-        // 1. DCS-gRPC and the hooks, shipped in "DCS Saved Games" next to this exe
+        // copy grpc and the hooks over
         string bundle = Path.Combine(appFolder, "DCS Saved Games");
         if (Directory.Exists(bundle))
         {
@@ -73,12 +69,12 @@ public static class DcsSetup
             if (copied > 0) log("Put " + copied + " DCS-gRPC/larpSync files into " + savedGames);
         }
 
-        // 2. DCS-gRPC switched on, with Eval (larpSync runs its Lua through it)
+        // turn on grpc and eval
         string grpcConfig = Path.Combine(savedGames, "Config", "dcs-grpc.lua");
         AddLine(grpcConfig, "autostart = true", log);
         AddLine(grpcConfig, "evalEnabled = true", log);
 
-        // 3. the line that starts DCS-gRPC, in DCS's own MissionScripting.lua
+        // add the line that starts grpc
         if (install == "") install = FindInstall();
         string mission = Path.Combine(install, "Scripts", "MissionScripting.lua");
         if (install == "" || !File.Exists(mission))
@@ -105,7 +101,7 @@ public static class DcsSetup
         }
     }
 
-    // copies files that are missing or different; a file DCS has open (DCS-gRPC's dll while it runs) is skipped
+    // only copy whats missing or changed, and skip it if dcs has it open
     private static int CopyNewer(string from, string to, Action<string> log)
     {
         int copied = 0;

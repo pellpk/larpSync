@@ -3,10 +3,7 @@ using larpSync.Core;
 
 namespace larpSync.Server;
 
-/// <summary>
-/// larpSync for a DCS multiplayer server: runs the unit, weapon and map sync between the DCS server and the Arma
-/// server, so each pilot's larpSync only has to do the radio. Settings live in larpsync-server.json next to the exe.
-/// </summary>
+// larpSync for dcs servers, does the syncing so pilots only need the radio. settings are in larpsync-server.json
 public static class Program
 {
     private static readonly object LogLock = new object();
@@ -62,7 +59,7 @@ public static class Program
         };
         if (settings.DcsSavedGames != "") sync.DcsSavedGames = settings.DcsSavedGames;
 
-        // put DCS-gRPC and the hooks in place
+        // set up grpc and the hooks
         string savedGames = settings.DcsSavedGames;
         if (savedGames == "")
         {
@@ -121,7 +118,7 @@ public static class Program
             }
             catch
             {
-                // a locked log file shouldn't stop the sync
+                // who cares if the log is locked, keep syncing
             }
         }
     }
@@ -196,26 +193,25 @@ public static class Program
     }
 }
 
-/// <summary>What goes in larpsync-server.json.</summary>
 public sealed class ServerSettings
 {
-    /// <summary>The Arma server's address, as players would type it into larpSync.</summary>
+    // same as what you'd type in the app
     public string ArmaHost { get; set; } = "127.0.0.1";
     public int ArmaPort { get; set; } = 2306;
     public string ArmaKey { get; set; } = "";
-    /// <summary>DCS-gRPC on this DCS server.</summary>
+    // grpc on this server
     public string DcsHost { get; set; } = "127.0.0.1";
     public int DcsPort { get; set; } = 50051;
-    /// <summary>Shown in the Arma server's log.</summary>
+    // shows up in arma's log
     public string Name { get; set; } = "DCS server";
     public int UpdatesPerSecond { get; set; } = 30;
     public double AirMarginKm { get; set; } = 60;
     public bool ArmaInfantryToDcs { get; set; } = true;
     public bool ArmaCiviliansToDcs { get; set; } = false;
-    /// <summary>DCS coalition for Arma's independent side: 1 red, 2 blue, 0 neutral.</summary>
+    // what side independent is in dcs (0 neutral, 1 red, 2 blue)
     public int IndependentCoalition { get; set; } = 1;
-    /// <summary>The DCS server's Saved Games\DCS folder (blank: find it).</summary>
+    // if its blank we find it ourselves
     public string DcsSavedGames { get; set; } = "";
-    /// <summary>Where DCS is installed (blank: find it).</summary>
+    // if its blank we find it ourselves
     public string DcsInstall { get; set; } = "";
 }

@@ -3,10 +3,7 @@ using larpSync.Core.Input;
 
 namespace larpSync.Core;
 
-/// <summary>
-/// The app's saved settings, in %LOCALAPPDATA%\larpSync\settings.json. Use <see cref="Current"/> everywhere and
-/// call <see cref="Save"/> after changing something.
-/// </summary>
+// saved in %LOCALAPPDATA%\larpSync\settings.json
 public sealed class AppSettings
 {
     public string ArmaAddress { get; set; } = "";
@@ -15,12 +12,11 @@ public sealed class AppSettings
 
     public bool MinimizeToTray { get; set; }
 
-    /// <summary>Your DCS player name. Empty = read it from DCS automatically.</summary>
+    // if its empty we read it from dcs
     public string PilotName { get; set; } = "";
-    /// <summary>Run the DCS unit sync on this PC. Turn off when flying on a DCS multiplayer server.</summary>
+    // turn off if you're on a dcs server
     public bool SyncOnThisPc { get; set; } = true;
 
-    /// <summary>Radios 1-6.</summary>
     public RadioSettings[] Radios { get; set; } =
         Enumerable.Range(0, 6).Select(i => new RadioSettings { MHz = 60 + i }).ToArray();
 
@@ -28,7 +24,6 @@ public sealed class AppSettings
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "larpSync", "settings.json");
 
     private static AppSettings? _current;
-    /// <summary>The settings, loaded from disk the first time you use this.</summary>
     public static AppSettings Current => _current ??= Load();
 
     private static AppSettings Load()
@@ -42,7 +37,7 @@ public sealed class AppSettings
         return new AppSettings();
     }
 
-    /// <summary>Radio n (1-6), creating it if the saved file had fewer.</summary>
+    // 1 to 6
     public RadioSettings Radio(int n)
     {
         if (Radios.Length < 6)
@@ -51,7 +46,7 @@ public sealed class AppSettings
         return Radios[Math.Clamp(n, 1, 6) - 1];
     }
 
-    /// <summary>Writes the settings to disk. Returns false if that failed.</summary>
+    // returns false if it couldnt save
     public bool Save()
     {
         try
@@ -64,13 +59,12 @@ public sealed class AppSettings
     }
 }
 
-/// <summary>One radio's saved settings.</summary>
 public sealed class RadioSettings
 {
     public double MHz { get; set; } = 60;
     public double Volume { get; set; } = 1.0;
-    /// <summary>-1 left ear, 0 both, 1 right ear.</summary>
+    // -1 left, 0 both, 1 right
     public int Ear { get; set; }
-    /// <summary>Push-to-talk (null = not bound).</summary>
+    // null if its not bound
     public InputBind? Ptt { get; set; }
 }

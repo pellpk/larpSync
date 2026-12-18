@@ -1,22 +1,6 @@
-// larpSync extension: a plain pipe between Arma (callExtension) and larpSync apps (TCP).
-//
-// Apps connect to a TCP port this DLL listens on. Both sides send one message per line, each message being
-// an SQF array written out as text, e.g.  ["u","F-16C_50",1,[1000,2000,350],...]  so SQF can read it with
-// parseSimpleArray and the apps can read Arma's lines the same way.
-//
-// Several apps can be connected at once (the DCS sync and every pilot's radio). Each must first send
-//   ["auth","<key>", ...]
-// with the key the server was started with (empty key = anyone may connect). Until then nothing it sends
-// reaches Arma. Lines Arma sends go to every authenticated app.
-//
-// SQF commands (callExtension with arguments):
-//   "larpSync" callExtension ["start", [port, "bind address", "key"]]   listen (default 50150 on 127.0.0.1)
-//   "larpSync" callExtension ["poll", []]       next line as "<app id>|<line>", "" when none
-//                                              (return code = lines still waiting). An app joining or leaving
-//                                              shows up as "<id>|[""join""]" / "<id>|[""bye""]"
-//   "larpSync" callExtension ["send", [anyArray]]                       queue one line for every app
-//   "larpSync" callExtension ["status", []]     ["stopped"|"listening", apps connected, in, out]
-//   "larpSync" callExtension ["stop", []]
+// the dll that lets arma talk to the larpSync app over tcp
+// everything is one sqf array per line, and the app has to send ["auth","key"] before anything else
+// commands are start, poll, send, status and stop
 #define WIN32_LEAN_AND_MEAN
 #include <winsock2.h>
 #include <ws2tcpip.h>
@@ -32,13 +16,13 @@
 
 namespace {
 
-const size_t kMaxQueued = 5000;          // per direction; oldest lines are dropped beyond this
+const size_t kMaxQueued = 5000; // drop the oldest lines after this many
 
 std::mutex g_inMx, g_outMx;
-std::deque<std::string> g_in;            // lines from the app, waiting for SQF to poll them
-std::deque<std::string> g_out;           // lines from SQF, waiting to be sent to the app
+std::deque<std::string> g_in; // from the apps
+std::deque<std::string> g_out; // from arma
 std::atomic<bool> g_running{false};
-std::atomic<int> g_apps{0};              // authenticated apps connected
+std::atomic<int> g_apps{0}; // how many apps are logged in
 std::thread g_thread;
 const size_t kMaxClients = 16;
 
@@ -66,7 +50,7 @@ struct Client {
     std::string buf;
 };
 
-std::string authPrefix(const std::string& key) {             // ["auth","<key>"  with quotes doubled like SQF
+std::string authPrefix(const std::string& key) { // what the first line should look like
     std::string k;
     for (char c : key) { k += c; if (c == '"') k += '"'; }
     return "[\"auth\",\"" + k + "\"";
@@ -99,7 +83,7 @@ void netLoop(int port, std::string bind, std::string key) {
     while (g_running) {
         fd_set rd; FD_ZERO(&rd); FD_SET(ls, &rd);
         for (auto& c : clients) FD_SET(c.s, &rd);
-        timeval tv{0, 20000};                                   // 20 ms
+        timeval tv{0, 20000}; // 20 ms
         int r = select(0, &rd, nullptr, nullptr, &tv);
         if (r > 0 && FD_ISSET(ls, &rd)) {
             SOCKET n = accept(ls, nullptr, nullptr);
@@ -119,7 +103,7 @@ void netLoop(int port, std::string bind, std::string key) {
                 if (n <= 0) dead = true;
                 else {
                     c.buf.append(tmp, (size_t)n);
-                    if (c.buf.size() > (1u << 20)) dead = true;  // a 1 MB line is not ours
+                    if (c.buf.size() > (1u << 20)) dead = true; // over 1 MB? thats not one of ours
                     size_t p;
                     while (!dead && (p = c.buf.find('\n')) != std::string::npos) {
                         std::string line = c.buf.substr(0, p);
@@ -140,10 +124,10 @@ void netLoop(int port, std::string bind, std::string key) {
                     }
                 }
             }
-            if (!dead && !c.authed && GetTickCount64() - c.since > 5000) dead = true;   // never authenticated
+            if (!dead && !c.authed && GetTickCount64() - c.since > 5000) dead = true; // took too long to log in
             if (dead) drop(i); else ++i;
         }
-        std::deque<std::string> out;                            // what SQF queued goes to every app
+        std::deque<std::string> out; // send arma's lines to every app
         { std::lock_guard<std::mutex> l(g_outMx); out.swap(g_out); }
         if (!out.empty()) {
             std::string data;
@@ -173,7 +157,7 @@ void put(char* output, unsigned int outputSize, const std::string& s) {
     output[n] = 0;
 }
 
-std::string unquote(const char* a) {                            // Arma passes string arguments in quotes
+std::string unquote(const char* a) { // arma puts quotes round strings, take them off
     std::string s(a ? a : "");
     if (s.size() >= 2 && s.front() == '"' && s.back() == '"') {
         std::string o;
@@ -204,7 +188,7 @@ __declspec(dllexport) int __stdcall RVExtensionArgs(char* output, unsigned int o
     if (f == "poll") {
         std::lock_guard<std::mutex> l(g_inMx);
         if (g_in.empty()) { put(output, outputSize, ""); return 0; }
-        if (g_in.front().size() >= outputSize) {               // too long for Arma's buffer: drop it
+        if (g_in.front().size() >= outputSize) { // too long for arma, so skip it
             g_in.pop_front();
             put(output, outputSize, "[\"err\",\"line too long\"]");
             return (int)g_in.size();
@@ -258,7 +242,7 @@ __declspec(dllexport) int __stdcall RVExtensionArgs(char* output, unsigned int o
 }  // extern "C"
 
 BOOL WINAPI DllMain(HINSTANCE, DWORD reason, LPVOID reserved) {
-    if (reason == DLL_PROCESS_DETACH && reserved == nullptr) {   // FreeLibrary, not process exit
+    if (reason == DLL_PROCESS_DETACH && reserved == nullptr) { // only if the dll is unloaded, not when the game closes
         g_running = false;
         if (g_thread.joinable()) g_thread.detach();
     }
