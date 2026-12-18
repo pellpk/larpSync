@@ -43,16 +43,16 @@ public sealed class CockpitRadios : IDisposable
         }
         catch (SocketException) { return false; }
         _cts = new CancellationTokenSource();
-        var udp = _udp;
-        var ct = _cts.Token;
+        UdpClient udp = _udp;
+        CancellationToken ct = _cts.Token;
         _ = Task.Run(async () =>
         {
             while (!ct.IsCancellationRequested)
             {
                 try
                 {
-                    var r = await udp.ReceiveAsync(ct);
-                    var info = Parse(Encoding.UTF8.GetString(r.Buffer));
+                    UdpReceiveResult r = await udp.ReceiveAsync(ct);
+                    CockpitInfo? info = Parse(Encoding.UTF8.GetString(r.Buffer));
                     if (info == null) continue;
                     Latest = info;
                     Updated?.Invoke(info);
@@ -70,41 +70,41 @@ public sealed class CockpitRadios : IDisposable
     {
         try
         {
-            using var doc = JsonDocument.Parse(json.Trim());
-            var r = doc.RootElement;
-            var radios = new List<CockpitRadio>();
-            if (r.TryGetProperty("radios", out var list) && list.ValueKind == JsonValueKind.Array)
+            using JsonDocument doc = JsonDocument.Parse(json.Trim());
+            JsonElement r = doc.RootElement;
+            List<CockpitRadio> radios = new List<CockpitRadio>();
+            if (r.TryGetProperty("radios", out JsonElement list) && list.ValueKind == JsonValueKind.Array)
             {
                 int n = 0;
-                foreach (var x in list.EnumerateArray())
+                foreach (JsonElement x in list.EnumerateArray())
                 {
                     radios.Add(new CockpitRadio(n, Str(x, "name"), Num(x, "freq") / 1_000_000.0,
                         (int)Num(x, "modulation", 3), Num(x, "volume", 1)));
                     n++;
                 }
             }
-            bool cockpitPtt = r.TryGetProperty("capabilities", out var cap) && cap.ValueKind == JsonValueKind.Object
-                              && cap.TryGetProperty("dcsPtt", out var d) && d.ValueKind == JsonValueKind.True;
-            var unit = Str(r, "unit");
+            bool cockpitPtt = r.TryGetProperty("capabilities", out JsonElement cap) && cap.ValueKind == JsonValueKind.Object
+                              && cap.TryGetProperty("dcsPtt", out JsonElement d) && d.ValueKind == JsonValueKind.True;
+            string unit = Str(r, "unit");
             if (Str(r, "name") == "Unknown") unit = ""; // not in an aircraft
             int flares = -1, chaff = -1;
-            if (r.TryGetProperty("larpsyncCm", out var cm) && cm.ValueKind == JsonValueKind.Object)
+            if (r.TryGetProperty("larpsyncCm", out JsonElement cm) && cm.ValueKind == JsonValueKind.Object)
             {
                 flares = (int)Num(cm, "flare", -1);
                 chaff = (int)Num(cm, "chaff", -1);
             }
             return new CockpitInfo(Str(r, "name"), unit, (int)Num(r, "seat"), (int)Num(r, "selected"),
-                r.TryGetProperty("ptt", out var p) && p.ValueKind == JsonValueKind.True, cockpitPtt,
+                r.TryGetProperty("ptt", out JsonElement p) && p.ValueKind == JsonValueKind.True, cockpitPtt,
                 radios, DateTime.UtcNow, flares, chaff);
         }
         catch { return null; }
     }
 
     private static string Str(JsonElement e, string name) =>
-        e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() ?? "" : "";
+        e.TryGetProperty(name, out JsonElement v) && v.ValueKind == JsonValueKind.String ? v.GetString() ?? "" : "";
 
     private static double Num(JsonElement e, string name, double fallback = 0) =>
-        e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetDouble() : fallback;
+        e.TryGetProperty(name, out JsonElement v) && v.ValueKind == JsonValueKind.Number ? v.GetDouble() : fallback;
 
     public void Dispose()
     {

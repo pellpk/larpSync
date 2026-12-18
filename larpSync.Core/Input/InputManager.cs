@@ -67,9 +67,9 @@ public sealed class InputManager : IDisposable
     {
         lock (_lock)
         {
-            foreach (var (d, _) in _devices) Release(d);
+            foreach ((Device d, string _) in _devices) Release(d);
             _devices.Clear();
-            foreach (var inst in _di.GetDevices())
+            foreach (DeviceInstance? inst in _di.GetDevices())
             {
                 if (Blacklist.Contains(inst.ProductGuid)) continue;
                 if (_devices.Any(d => d.Dev.Information.InstanceGuid == inst.InstanceGuid)) continue;
@@ -97,7 +97,11 @@ public sealed class InputManager : IDisposable
         lock (_lock)
         {
             _binds[slot] = bind;
-            if (_down.TryGetValue(slot, out var was) && was) { _down[slot] = false; BindChanged?.Invoke(slot, false); }
+            if (_down.TryGetValue(slot, out bool was) && was)
+            {
+                _down[slot] = false;
+                BindChanged?.Invoke(slot, false);
+            }
         }
         if (_thread == null) StartPolling();
     }
@@ -108,17 +112,27 @@ public sealed class InputManager : IDisposable
         _capturing = true;
         try
         {
-            var start = Snapshot();
+            Dictionary<(Guid Device, int Button), (int Value, string DeviceName, string Text)> start = Snapshot();
             while (!ct.IsCancellationRequested)
             {
                 await Task.Delay(50, CancellationToken.None);
-                var now = Snapshot();
-                foreach (var (key, state) in now)
+                Dictionary<(Guid Device, int Button), (int Value, string DeviceName, string Text)> now = Snapshot();
+                foreach (((Guid Device, int Button) key, (int Value, string DeviceName, string Text) state) in now)
                 {
-                    start.TryGetValue(key, out var before);
+                    start.TryGetValue(key, out (int Value, string DeviceName, string Text) before);
                     if (state.Value == before.Value) continue;
-                    if (key.Button < 128 && state.Value == 0) { start[key] = state; continue; } // they let go, ignore it
-                    if (key.Button >= 128 && state.Value < 0) { start[key] = state; continue; } // hat went back to the middle, ignore it
+                    // they let go, ignore it
+                    if (key.Button < 128 && state.Value == 0)
+                    {
+                        start[key] = state;
+                        continue;
+                    }
+                    // hat went back to the middle, ignore it
+                    if (key.Button >= 128 && state.Value < 0)
+                    {
+                        start[key] = state;
+                        continue;
+                    }
                     return new InputBind(key.Device, state.DeviceName, key.Button, key.Button >= 128 ? state.Value : 1,
                         state.Text);
                 }
@@ -131,27 +145,27 @@ public sealed class InputManager : IDisposable
     // grab what every button is doing right now
     private Dictionary<(Guid Device, int Button), (int Value, string DeviceName, string Text)> Snapshot()
     {
-        var all = new Dictionary<(Guid, int), (int, string, string)>();
+        Dictionary<(Guid, int), (int, string, string)> all = new Dictionary<(Guid, int), (int, string, string)>();
         lock (_lock)
         {
-            foreach (var (dev, name) in _devices)
+            foreach ((Device dev, string name) in _devices)
             {
                 if (dev.IsDisposed) continue;
-                var id = dev.Information.InstanceGuid;
+                Guid id = dev.Information.InstanceGuid;
                 try
                 {
                     if (dev is Keyboard kb)
                     {
-                        var s = kb.GetCurrentState();
+                        KeyboardState s = kb.GetCurrentState();
                         for (int j = 0; j < 128 && j < s.AllKeys.Count; j++)
                             all[(id, j)] = (s.IsPressed(s.AllKeys[j]) ? 1 : 0, name, s.AllKeys[j].ToString());
                     }
                     else if (dev is Joystick js)
                     {
-                        var s = js.GetCurrentState();
+                        JoystickState s = js.GetCurrentState();
                         for (int j = 0; j < s.Buttons.Length && j < 128; j++)
                             all[(id, j)] = (s.Buttons[j] ? 1 : 0, name, $"Button {j + 1}");
-                        var pov = s.PointOfViewControllers;
+                        int[] pov = s.PointOfViewControllers;
                         for (int j = 0; j < pov.Length && j < 4; j++)
                             all[(id, 128 + j)] = (pov[j], name, $"Hat {j + 1} {HatDir(pov[j])}");
                     }
@@ -164,8 +178,14 @@ public sealed class InputManager : IDisposable
 
     private static string HatDir(int v) => v < 0 ? "" : ((v + 2250) / 4500 % 8) switch
     {
-        0 => "Up", 1 => "Up-Right", 2 => "Right", 3 => "Down-Right",
-        4 => "Down", 5 => "Down-Left", 6 => "Left", _ => "Up-Left",
+        0 => "Up",
+        1 => "Up-Right",
+        2 => "Right",
+        3 => "Down-Right",
+        4 => "Down",
+        5 => "Down-Left",
+        6 => "Left",
+        _ => "Up-Left",
     };
 
     private void StartPolling()
@@ -179,11 +199,15 @@ public sealed class InputManager : IDisposable
                 {
                     List<(int Slot, InputBind Bind)> binds;
                     lock (_lock) binds = _binds.Where(b => b.Value != null).Select(b => (b.Key, b.Value!)).ToList();
-                    foreach (var (slot, bind) in binds)
+                    foreach ((int slot, InputBind bind) in binds)
                     {
                         bool down = IsDown(bind);
                         bool was;
-                        lock (_lock) { _down.TryGetValue(slot, out was); _down[slot] = down; }
+                        lock (_lock)
+                        {
+                            _down.TryGetValue(slot, out was);
+                            _down[slot] = down;
+                        }
                         if (down != was) BindChanged?.Invoke(slot, down);
                     }
                 }
@@ -197,22 +221,22 @@ public sealed class InputManager : IDisposable
     {
         lock (_lock)
         {
-            foreach (var (dev, _) in _devices)
+            foreach ((Device dev, string _) in _devices)
             {
                 if (dev.IsDisposed || dev.Information.InstanceGuid != bind.Device) continue;
                 try
                 {
                     if (dev is Keyboard kb)
                     {
-                        var s = kb.GetCurrentState();
+                        KeyboardState s = kb.GetCurrentState();
                         return bind.Button < s.AllKeys.Count && s.IsPressed(s.AllKeys[bind.Button]);
                     }
                     if (dev is Joystick js)
                     {
-                        var s = js.GetCurrentState();
+                        JoystickState s = js.GetCurrentState();
                         if (bind.Button >= 128)
                         {
-                            var pov = s.PointOfViewControllers;
+                            int[] pov = s.PointOfViewControllers;
                             return bind.Button - 128 < pov.Length && pov[bind.Button - 128] == bind.Value;
                         }
                         return bind.Button < s.Buttons.Length && s.Buttons[bind.Button];
@@ -226,7 +250,12 @@ public sealed class InputManager : IDisposable
 
     private static void Release(Device d)
     {
-        try { d.Unacquire(); d.Dispose(); } catch { }
+        try
+        {
+            d.Unacquire();
+            d.Dispose();
+        }
+        catch { }
     }
 
     public void Dispose()
@@ -235,7 +264,7 @@ public sealed class InputManager : IDisposable
         _thread?.Join(200);
         lock (_lock)
         {
-            foreach (var (d, _) in _devices) Release(d);
+            foreach ((Device d, string _) in _devices) Release(d);
             _devices.Clear();
         }
         _di.Dispose();

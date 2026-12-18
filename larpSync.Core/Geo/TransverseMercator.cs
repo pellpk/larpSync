@@ -14,7 +14,10 @@ public sealed class TransverseMercator
 
     public TransverseMercator(double centralMeridianDeg, double scale, double falseEasting, double falseNorthing)
     {
-        _lon0 = centralMeridianDeg; _k0 = scale; _e0 = falseEasting; _n0 = falseNorthing;
+        _lon0 = centralMeridianDeg;
+        _k0 = scale;
+        _e0 = falseEasting;
+        _n0 = falseNorthing;
     }
 
     // arma map

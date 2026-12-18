@@ -26,7 +26,7 @@ public sealed class WeaponMap
     {
         path ??= Path.Combine(AppContext.BaseDirectory, "weapons.json");
         if (!File.Exists(path)) return new WeaponMap(new());
-        var m = JsonSerializer.Deserialize<FileModel>(File.ReadAllText(path));
+        FileModel? m = JsonSerializer.Deserialize<FileModel>(File.ReadAllText(path));
         return new WeaponMap(m?.Entries ?? new());
     }
 
@@ -35,9 +35,9 @@ public sealed class WeaponMap
     {
         lock (_cache)
         {
-            if (_cache.TryGetValue(dcsType, out var hit)) return hit;
+            if (_cache.TryGetValue(dcsType, out List<string>? hit)) return hit;
             string t = dcsType.ToUpperInvariant();
-            var found = _entries.FirstOrDefault(e => e.Dcs.Any(d => t.Contains(d.ToUpperInvariant())))?.Arma ?? new List<string>();
+            List<string> found = _entries.FirstOrDefault(e => e.Dcs.Any(d => t.Contains(d.ToUpperInvariant())))?.Arma ?? new List<string>();
             _cache[dcsType] = found;
             return found;
         }

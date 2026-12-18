@@ -49,7 +49,7 @@ public sealed class TypeMap
     public static TypeMap Load(string? path = null)
     {
         path ??= Path.Combine(AppContext.BaseDirectory, "typemap.json");
-        var m = JsonSerializer.Deserialize<FileModel>(File.ReadAllText(path)) ?? throw new InvalidDataException("empty typemap");
+        FileModel m = JsonSerializer.Deserialize<FileModel>(File.ReadAllText(path)) ?? throw new InvalidDataException("empty typemap");
         return new TypeMap(m);
     }
 
@@ -58,7 +58,7 @@ public sealed class TypeMap
     {
         lock (_byDcs)
         {
-            if (_byDcs.TryGetValue(dcsType, out var hit)) return hit;
+            if (_byDcs.TryGetValue(dcsType, out TypeEntry? hit)) return hit;
             hit = _entries.FirstOrDefault(e => !e.ToDcsOnly && e.Dcs.Contains(dcsType, StringComparer.OrdinalIgnoreCase));
             _byDcs[dcsType] = hit;
             return hit;
@@ -71,7 +71,7 @@ public sealed class TypeMap
         string cacheKey = armaClass + "|" + coalition;
         lock (_toDcsCache)
         {
-            if (_toDcsCache.TryGetValue(cacheKey, out var hit)) return hit;
+            if (_toDcsCache.TryGetValue(cacheKey, out string? hit)) return hit;
             string result = Find(armaClass, kind, info) ?? Fallback(kind, coalition);
             _toDcsCache[cacheKey] = result;
             return result;
@@ -82,29 +82,33 @@ public sealed class TypeMap
     {
         lock (_toDcsCache)
         {
-            if (armaClass == null) { _toDcsCache.Clear(); return; }
-            foreach (var k in _toDcsCache.Keys.Where(k => k.StartsWith(armaClass + "|", StringComparison.OrdinalIgnoreCase)).ToList())
+            if (armaClass == null)
+            {
+                _toDcsCache.Clear();
+                return;
+            }
+            foreach (string? k in _toDcsCache.Keys.Where(k => k.StartsWith(armaClass + "|", StringComparison.OrdinalIgnoreCase)).ToList())
                 _toDcsCache.Remove(k);
         }
     }
 
     private string? Find(string armaClass, string kind, ArmaClassInfo? info)
     {
-        var names = new List<string> { armaClass };
+        List<string> names = new List<string> { armaClass };
         if (info != null) names.AddRange(info.Parents);
-        foreach (var name in names)
-            foreach (var e in _entries)
+        foreach (string name in names)
+            foreach (TypeEntry e in _entries)
                 if (e.Dcs.Count > 0 && e.Arma.Contains(name, StringComparer.OrdinalIgnoreCase)) return e.Dcs[0];
 
         string text = (armaClass + " | " + (info?.DisplayName ?? "")).ToLowerInvariant();
         string group = Group(kind);
-        foreach (var e in _entries)
+        foreach (TypeEntry e in _entries)
             if (e.Dcs.Count > 0 && Group(e.Kind) == group && e.Keys.Any(k => text.Contains(k))) return e.Dcs[0];
         return null;
     }
 
     private string Fallback(string kind, string coalition) =>
-        _dcsFallback.TryGetValue(kind, out var bySide) && bySide.TryGetValue(coalition, out var t) ? t : "";
+        _dcsFallback.TryGetValue(kind, out Dictionary<string, string>? bySide) && bySide.TryGetValue(coalition, out string? t) ? t : "";
 
     // kinds that are close enough to swap
     public static string Group(string kind) => kind is "tank" or "apc" or "car" or "static" ? "land" : kind;

@@ -9,7 +9,7 @@ public static class SqfArray
     // Write("u", 17, true) turns into ["u",17,true]
     public static string Write(params object?[] values)
     {
-        var sb = new StringBuilder();
+        StringBuilder sb = new StringBuilder();
         WriteValue(sb, values);
         return sb.ToString();
     }
@@ -27,7 +27,7 @@ public static class SqfArray
             case System.Collections.IEnumerable e:
                 sb.Append('[');
                 bool first = true;
-                foreach (var item in e)
+                foreach (object? item in e)
                 {
                     if (!first) sb.Append(',');
                     WriteValue(sb, item);
@@ -47,15 +47,23 @@ public static class SqfArray
     {
         int i = 0;
         Skip(text, ref i);
-        var v = ParseValue(text, ref i);
+        object? v = ParseValue(text, ref i);
         if (v is not object?[] arr) throw new FormatException("not an SQF array: " + text);
         return arr;
     }
 
     public static bool TryParse(string text, out object?[] values)
     {
-        try { values = Parse(text); return true; }
-        catch (FormatException) { values = Array.Empty<object?>(); return false; }
+        try
+        {
+            values = Parse(text);
+            return true;
+        }
+        catch (FormatException)
+        {
+            values = Array.Empty<object?>();
+            return false;
+        }
     }
 
     private static void Skip(string t, ref int i) { while (i < t.Length && char.IsWhiteSpace(t[i])) i++; }
@@ -68,30 +76,50 @@ public static class SqfArray
         if (c == '[')
         {
             i++;
-            var list = new List<object?>();
+            List<object?> list = new List<object?>();
             Skip(t, ref i);
-            if (i < t.Length && t[i] == ']') { i++; return list.ToArray(); }
+            if (i < t.Length && t[i] == ']')
+            {
+                i++;
+                return list.ToArray();
+            }
             while (true)
             {
                 list.Add(ParseValue(t, ref i));
                 Skip(t, ref i);
                 if (i >= t.Length) throw new FormatException("unclosed array");
-                if (t[i] == ',') { i++; continue; }
-                if (t[i] == ']') { i++; return list.ToArray(); }
+                if (t[i] == ',')
+                {
+                    i++;
+                    continue;
+                }
+                if (t[i] == ']')
+                {
+                    i++;
+                    return list.ToArray();
+                }
                 throw new FormatException($"unexpected '{t[i]}' at {i}");
             }
         }
         if (c == '"' || c == '\'')
         {
-            char q = c; i++;
-            var sb = new StringBuilder();
+            char q = c;
+            i++;
+            StringBuilder sb = new StringBuilder();
             while (true)
             {
                 if (i >= t.Length) throw new FormatException("unclosed string");
                 if (t[i] == q)
                 {
-                    if (i + 1 < t.Length && t[i + 1] == q) { sb.Append(q); i += 2; continue; } // two quotes in a row is just one quote
-                    i++; return sb.ToString();
+                    // two quotes in a row is just one quote
+                    if (i + 1 < t.Length && t[i + 1] == q)
+                    {
+                        sb.Append(q);
+                        i += 2;
+                        continue;
+                    }
+                    i++;
+                    return sb.ToString();
                 }
                 sb.Append(t[i++]);
             }
@@ -102,7 +130,7 @@ public static class SqfArray
         if (tok == "true") return true;
         if (tok == "false") return false;
         if (tok is "nil" or "any" or "<null>") return null;
-        if (double.TryParse(tok, NumberStyles.Float, CultureInfo.InvariantCulture, out var d)) return d;
+        if (double.TryParse(tok, NumberStyles.Float, CultureInfo.InvariantCulture, out double d)) return d;
         throw new FormatException($"bad value '{tok}' at {start}");
     }
 }

@@ -33,9 +33,9 @@ public static class DcsLua
 
     public static string Statics(IEnumerable<Static> list)
     {
-        var sb = new StringBuilder("if not larpSync then return \"noinit\" end return larpSync.statics({");
+        StringBuilder sb = new StringBuilder("if not larpSync then return \"noinit\" end return larpSync.statics({");
         bool first = true;
-        foreach (var s in list)
+        foreach (Static s in list)
         {
             if (!first) sb.Append(',');
             sb.Append('{').Append(Str(s.Name)).Append(',').Append(Str(s.Type)).Append(',').Append(s.Coalition)
@@ -60,7 +60,7 @@ public static class DcsLua
     public static string Combat(IReadOnlyList<Boom> booms, IReadOnlyList<(string UnitId, double Power)> hits,
         IReadOnlyList<SmokeInfo> smoke, IReadOnlyList<SpotInfo>? spots, IReadOnlyList<string>? kills = null)
     {
-        var sb = new StringBuilder("if not larpSync or not larpSync.boom then return \"noinit\" end ");
+        StringBuilder sb = new StringBuilder("if not larpSync or not larpSync.boom then return \"noinit\" end ");
         if (booms.Count > 0)
             sb.Append("larpSync.boom({").Append(string.Join(",", booms.Select(b => $"{{{N(b.X)},{N(b.Z)},{N(b.Agl)},{N(b.Power)}}}"))).Append("}) ");
         if (hits.Count > 0)
@@ -88,7 +88,7 @@ public static class DcsLua
 
     public static string Marks(IEnumerable<MarkDraw> list)
     {
-        var sb = new StringBuilder("if not larpSync or not larpSync.marks then return \"noinit\" end return larpSync.marks({");
+        StringBuilder sb = new StringBuilder("if not larpSync or not larpSync.marks then return \"noinit\" end return larpSync.marks({");
         sb.Append(string.Join(",", list.Select(m =>
             $"{{{Str(m.Name)},{Str(m.Signature)},{m.Coalition},{m.Kind},{Str(m.Text)}," +
             $"{{{string.Join(",", m.Points.Select(p => $"{{{N(p.X)},{N(p.Z)}}}"))}}},{N(m.Radius)}," +
@@ -115,7 +115,7 @@ public static class DcsLua
     // make it safe to put in lua
     public static string Str(string s)
     {
-        var sb = new StringBuilder("\"");
+        StringBuilder sb = new StringBuilder("\"");
         foreach (char c in s)
         {
             if (c == '"' || c == '\\') sb.Append('\\').Append(c);

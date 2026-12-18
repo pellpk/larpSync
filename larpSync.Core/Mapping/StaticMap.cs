@@ -13,25 +13,25 @@ public sealed class StaticMap
 
     public static StaticMap Load()
     {
-        var map = new StaticMap();
+        StaticMap map = new StaticMap();
         string json;
         string local = Path.Combine(AppContext.BaseDirectory, "statics.json");
         if (File.Exists(local)) json = File.ReadAllText(local);
         else
         {
-            var asm = typeof(StaticMap).Assembly;
+            Assembly asm = typeof(StaticMap).Assembly;
             string? name = asm.GetManifestResourceNames().FirstOrDefault(n => n.EndsWith("statics.json"));
             if (name == null) return map;
-            using var s = asm.GetManifestResourceStream(name)!;
-            using var r = new StreamReader(s);
+            using Stream s = asm.GetManifestResourceStream(name)!;
+            using StreamReader r = new StreamReader(s);
             json = r.ReadToEnd();
         }
-        using var doc = JsonDocument.Parse(json);
+        using JsonDocument doc = JsonDocument.Parse(json);
         void Read(string list, string to, List<(string, string)> into)
         {
-            if (!doc.RootElement.TryGetProperty(list, out var a) || a.ValueKind != JsonValueKind.Array) return;
-            foreach (var e in a.EnumerateArray())
-                if (e.TryGetProperty("match", out var m) && e.TryGetProperty(to, out var t))
+            if (!doc.RootElement.TryGetProperty(list, out JsonElement a) || a.ValueKind != JsonValueKind.Array) return;
+            foreach (JsonElement e in a.EnumerateArray())
+                if (e.TryGetProperty("match", out JsonElement m) && e.TryGetProperty(to, out JsonElement t))
                     into.Add((m.GetString() ?? "", t.GetString() ?? ""));
         }
         Read("armaToDcs", "dcs", map._toDcs);
@@ -47,10 +47,14 @@ public sealed class StaticMap
 
     private static string Find(string name, List<(string Match, string To)> list, Dictionary<string, string> cache)
     {
-        if (cache.TryGetValue(name, out var hit)) return hit;
+        if (cache.TryGetValue(name, out string? hit)) return hit;
         string found = "";
-        foreach (var (m, to) in list)
-            if (m != "" && name.Contains(m, StringComparison.OrdinalIgnoreCase)) { found = to; break; }
+        foreach ((string m, string to) in list)
+            if (m != "" && name.Contains(m, StringComparison.OrdinalIgnoreCase))
+            {
+                found = to;
+                break;
+            }
         cache[name] = found;
         return found;
     }

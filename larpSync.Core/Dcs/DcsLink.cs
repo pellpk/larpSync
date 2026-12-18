@@ -41,8 +41,8 @@ public sealed class DcsLink : IDisposable
     {
         Dispose();
         _channel = GrpcChannel.ForAddress($"http://{host}:{port}");
-        var meta = new MetadataService.MetadataServiceClient(_channel);
-        var v = await meta.GetVersionAsync(new GetVersionRequest(), deadline: DateTime.UtcNow.AddSeconds(5), cancellationToken: ct);
+        MetadataService.MetadataServiceClient meta = new MetadataService.MetadataServiceClient(_channel);
+        GetVersionResponse v = await meta.GetVersionAsync(new GetVersionRequest(), deadline: DateTime.UtcNow.AddSeconds(5), cancellationToken: ct);
         Version = v.Version;
         _custom = new CustomService.CustomServiceClient(_channel);
         await EvalAsync(DcsLua.Init, ct);
@@ -51,8 +51,8 @@ public sealed class DcsLink : IDisposable
     // returns json
     public async Task<string> EvalAsync(string lua, CancellationToken ct = default)
     {
-        var c = _custom ?? throw new InvalidOperationException("not connected to DCS");
-        var r = await c.EvalAsync(new EvalRequest { Lua = lua }, deadline: DateTime.UtcNow.AddSeconds(5), cancellationToken: ct);
+        CustomService.CustomServiceClient c = _custom ?? throw new InvalidOperationException("not connected to DCS");
+        EvalResponse r = await c.EvalAsync(new EvalRequest { Lua = lua }, deadline: DateTime.UtcNow.AddSeconds(5), cancellationToken: ct);
         return r.Json;
     }
 
@@ -73,10 +73,10 @@ public sealed class DcsLink : IDisposable
     {
         string json = await CallAsync(DcsLua.Snap(air.MinX, air.MaxX, air.MinZ, air.MaxZ,
             ground.MinX, ground.MaxX, ground.MinZ, ground.MaxZ, includeGround), ct);
-        var list = new List<DcsUnit>();
-        using var doc = JsonDocument.Parse(json);
+        List<DcsUnit> list = new List<DcsUnit>();
+        using JsonDocument doc = JsonDocument.Parse(json);
         if (doc.RootElement.ValueKind != JsonValueKind.Array) return list; // empty lua tables come back as {} because why not
-        foreach (var u in doc.RootElement.EnumerateArray())
+        foreach (JsonElement u in doc.RootElement.EnumerateArray())
         {
             if (u.ValueKind != JsonValueKind.Array || u.GetArrayLength() < 18) continue;
             double D(int i) => u[i].ValueKind == JsonValueKind.Number ? u[i].GetDouble() : 0;
@@ -92,28 +92,28 @@ public sealed class DcsLink : IDisposable
     public async Task<DcsCombat> CombatSnapAsync(CancellationToken ct = default)
     {
         string json = await CallAsync(DcsLua.WSnap, ct);
-        var r = new DcsCombat(new(), new(), new(), new(), new());
-        using var doc = JsonDocument.Parse(json);
-        var root = doc.RootElement;
+        DcsCombat r = new DcsCombat(new(), new(), new(), new(), new());
+        using JsonDocument doc = JsonDocument.Parse(json);
+        JsonElement root = doc.RootElement;
         if (root.ValueKind != JsonValueKind.Array || root.GetArrayLength() < 4) return r;
         static IEnumerable<JsonElement> Items(JsonElement e) =>
             e.ValueKind == JsonValueKind.Array ? e.EnumerateArray() : Enumerable.Empty<JsonElement>();
         static double D(JsonElement a, int i) => i < a.GetArrayLength() && a[i].ValueKind == JsonValueKind.Number ? a[i].GetDouble() : 0;
         static string S(JsonElement a, int i) => i < a.GetArrayLength() ? (a[i].ValueKind == JsonValueKind.String ? a[i].GetString() ?? "" : a[i].ToString()) : "";
-        foreach (var w in Items(root[0]))
+        foreach (JsonElement w in Items(root[0]))
             if (w.ValueKind == JsonValueKind.Array && w.GetArrayLength() >= 12)
                 r.Flying.Add(new DcsWeapon(S(w, 0), S(w, 1), (int)D(w, 2), D(w, 3), D(w, 4), D(w, 5),
                     (D(w, 6), D(w, 7), D(w, 8)), (D(w, 9), D(w, 10), D(w, 11))));
-        foreach (var w in Items(root[1]))
+        foreach (JsonElement w in Items(root[1]))
             if (w.ValueKind == JsonValueKind.Array && w.GetArrayLength() >= 11)
                 r.Impacts.Add(new DcsImpact(S(w, 0), S(w, 1), (int)D(w, 2), D(w, 3), D(w, 4), D(w, 5), D(w, 6), D(w, 7),
                     (D(w, 8), D(w, 9), D(w, 10)), int.TryParse(S(w, 11), out int hit) ? hit : -1,
                     w.GetArrayLength() > 12 ? S(w, 12) : ""));
-        foreach (var g in Items(root[2]))
+        foreach (JsonElement g in Items(root[2]))
             if (g.ValueKind == JsonValueKind.Array && g.GetArrayLength() >= 2) r.Guns.Add((S(g, 0), S(g, 1)));
-        foreach (var d in Items(root[3])) r.Dead.Add(d.ValueKind == JsonValueKind.String ? d.GetString() ?? "" : d.ToString());
+        foreach (JsonElement d in Items(root[3])) r.Dead.Add(d.ValueKind == JsonValueKind.String ? d.GetString() ?? "" : d.ToString());
         if (root.GetArrayLength() > 4)
-            foreach (var d in Items(root[4])) r.ArmaKilled.Add(d.ValueKind == JsonValueKind.String ? d.GetString() ?? "" : d.ToString());
+            foreach (JsonElement d in Items(root[4])) r.ArmaKilled.Add(d.ValueKind == JsonValueKind.String ? d.GetString() ?? "" : d.ToString());
         return r;
     }
 
@@ -130,10 +130,10 @@ public sealed class DcsLink : IDisposable
     public async Task<List<DcsStatic>> DcsStaticsAsync((double MinX, double MaxX, double MinZ, double MaxZ) box, CancellationToken ct = default)
     {
         string json = await CallAsync(DcsLua.DcsStatics(box.MinX, box.MaxX, box.MinZ, box.MaxZ), ct);
-        var r = new List<DcsStatic>();
-        using var doc = JsonDocument.Parse(json);
+        List<DcsStatic> r = new List<DcsStatic>();
+        using JsonDocument doc = JsonDocument.Parse(json);
         if (doc.RootElement.ValueKind != JsonValueKind.Array) return r;
-        foreach (var m in doc.RootElement.EnumerateArray())
+        foreach (JsonElement m in doc.RootElement.EnumerateArray())
         {
             if (m.ValueKind != JsonValueKind.Array || m.GetArrayLength() < 8) continue;
             double D(int i) => m[i].ValueKind == JsonValueKind.Number ? m[i].GetDouble() : 0;
@@ -148,10 +148,10 @@ public sealed class DcsLink : IDisposable
     public async Task<List<DcsMark>> MarkPanelsAsync(CancellationToken ct = default)
     {
         string json = await CallAsync(DcsLua.Panels, ct);
-        var r = new List<DcsMark>();
-        using var doc = JsonDocument.Parse(json);
+        List<DcsMark> r = new List<DcsMark>();
+        using JsonDocument doc = JsonDocument.Parse(json);
         if (doc.RootElement.ValueKind != JsonValueKind.Array) return r;
-        foreach (var m in doc.RootElement.EnumerateArray())
+        foreach (JsonElement m in doc.RootElement.EnumerateArray())
         {
             if (m.ValueKind != JsonValueKind.Array || m.GetArrayLength() < 6) continue;
             double D(int i) => m[i].ValueKind == JsonValueKind.Number ? m[i].GetDouble() : 0;
@@ -169,7 +169,7 @@ public sealed class DcsLink : IDisposable
     public async Task<int> SetStaticsAsync(IEnumerable<DcsLua.Static> statics, CancellationToken ct = default)
     {
         string json = await CallAsync(DcsLua.Statics(statics), ct);
-        using var doc = JsonDocument.Parse(json);
+        using JsonDocument doc = JsonDocument.Parse(json);
         return doc.RootElement.ValueKind == JsonValueKind.Array && doc.RootElement.GetArrayLength() >= 2
             ? (int)doc.RootElement[1].GetDouble() : 0;
     }

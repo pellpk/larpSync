@@ -15,7 +15,7 @@ public static class Bekaa
 
     public static (double X, double Y) ToArma(double latDeg, double lonDeg)
     {
-        var (e, n) = TransverseMercator.Utm36N.Forward(latDeg, lonDeg);
+        (double e, double n) = TransverseMercator.Utm36N.Forward(latDeg, lonDeg);
         return (e - OriginEasting, n - OriginNorthing);
     }
 
@@ -25,7 +25,7 @@ public static class Bekaa
     // in dcs x is north and z is east
     public static (double X, double Z) ToDcs(double latDeg, double lonDeg)
     {
-        var (e, n) = TransverseMercator.DcsSyria.Forward(latDeg, lonDeg);
+        (double e, double n) = TransverseMercator.DcsSyria.Forward(latDeg, lonDeg);
         return (n, e);
     }
 
@@ -34,7 +34,7 @@ public static class Bekaa
 
     public static (double X, double Z) ArmaToDcs(double x, double y)
     {
-        var (lat, lon) = ToLatLon(x, y);
+        (double lat, double lon) = ToLatLon(x, y);
         return ToDcs(lat, lon);
     }
 
@@ -42,11 +42,13 @@ public static class Bekaa
     public static (double MinX, double MaxX, double MinZ, double MaxZ) DcsBox(double margin)
     {
         double minX = double.MaxValue, maxX = double.MinValue, minZ = double.MaxValue, maxZ = double.MinValue;
-        foreach (var (x, y) in new[] { (0.0, 0.0), (Size, 0.0), (0.0, Size), (Size, Size) })
+        foreach ((double x, double y) in new[] { (0.0, 0.0), (Size, 0.0), (0.0, Size), (Size, Size) })
         {
-            var (dx, dz) = ArmaToDcs(x, y);
-            minX = Math.Min(minX, dx); maxX = Math.Max(maxX, dx);
-            minZ = Math.Min(minZ, dz); maxZ = Math.Max(maxZ, dz);
+            (double dx, double dz) = ArmaToDcs(x, y);
+            minX = Math.Min(minX, dx);
+            maxX = Math.Max(maxX, dx);
+            minZ = Math.Min(minZ, dz);
+            maxZ = Math.Max(maxZ, dz);
         }
         return (minX - margin, maxX + margin, minZ - margin, maxZ + margin);
     }
@@ -57,11 +59,11 @@ public static class Bekaa
     // add this to a dcs heading to get an arma one
     public static double DcsToArmaRotation(double latDeg, double lonDeg)
     {
-        var dcs = TransverseMercator.DcsSyria;
-        var (e, n) = dcs.Forward(latDeg, lonDeg);
-        var (lat2, lon2) = dcs.Inverse(e, n + 100);
-        var (x1, y1) = ToArma(latDeg, lonDeg);
-        var (x2, y2) = ToArma(lat2, lon2);
+        TransverseMercator dcs = TransverseMercator.DcsSyria;
+        (double e, double n) = dcs.Forward(latDeg, lonDeg);
+        (double lat2, double lon2) = dcs.Inverse(e, n + 100);
+        (double x1, double y1) = ToArma(latDeg, lonDeg);
+        (double x2, double y2) = ToArma(lat2, lon2);
         return Math.Atan2(x2 - x1, y2 - y1) * 180 / Math.PI;
     }
 
@@ -75,7 +77,7 @@ public static class Bekaa
 
     public static double ArmaDirToDcsHeading(double armaDirDeg, double x, double y)
     {
-        var (lat, lon) = ToLatLon(x, y);
+        (double lat, double lon) = ToLatLon(x, y);
         double h = armaDirDeg - DcsToArmaRotation(lat, lon);
         return ((h % 360) + 360) % 360;
     }

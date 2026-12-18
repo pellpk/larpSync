@@ -15,19 +15,19 @@ public static class MissionPatch
         Directory.CreateDirectory(outDir);
         string outPath = Path.Combine(outDir, Path.GetFileNameWithoutExtension(mizPath).Replace("_larpSync", "") + "_larpSync.miz");
         string tmp = outPath + ".tmp";
-        using (var src = ZipFile.OpenRead(mizPath))
-        using (var dst = ZipFile.Open(tmp, ZipArchiveMode.Create))
+        using (ZipArchive src = ZipFile.OpenRead(mizPath))
+        using (ZipArchive dst = ZipFile.Open(tmp, ZipArchiveMode.Create))
         {
-            foreach (var e in src.Entries)
+            foreach (ZipArchiveEntry e in src.Entries)
             {
-                var n = dst.CreateEntry(e.FullName, CompressionLevel.Optimal);
-                using var r = e.Open();
-                using var w = n.Open();
+                ZipArchiveEntry n = dst.CreateEntry(e.FullName, CompressionLevel.Optimal);
+                using Stream r = e.Open();
+                using Stream w = n.Open();
                 if (e.FullName == "mission")
                 {
                     string text;
-                    using (var sr = new StreamReader(r, Encoding.UTF8)) text = sr.ReadToEnd();
-                    var bytes = Encoding.UTF8.GetBytes(Apply(text, env));
+                    using (StreamReader sr = new StreamReader(r, Encoding.UTF8)) text = sr.ReadToEnd();
+                    byte[] bytes = Encoding.UTF8.GetBytes(Apply(text, env));
                     w.Write(bytes, 0, bytes.Length);
                 }
                 else r.CopyTo(w);
@@ -39,7 +39,7 @@ public static class MissionPatch
 
     public static string Apply(string mission, ArmaEnv env)
     {
-        var d = env.Date;
+        int[] d = env.Date;
         if (d.Length >= 5)
         {
             int seconds = Math.Clamp(d[3], 0, 23) * 3600 + Math.Clamp(d[4], 0, 59) * 60;
@@ -62,7 +62,7 @@ public static class MissionPatch
             < 0.75 => "Preset11",
             _ => rain > 0.2 ? "RainyPreset1" : "Preset23",
         };
-        var sb = new StringBuilder("[\"clouds\"] = { [\"thickness\"] = 200, [\"density\"] = 0, ");
+        StringBuilder sb = new StringBuilder("[\"clouds\"] = { [\"thickness\"] = 200, [\"density\"] = 0, ");
         if (preset != null) sb.Append("[\"preset\"] = \"").Append(preset).Append("\", ");
         sb.Append("[\"base\"] = 2600, [\"iprecptns\"] = 0, }");
         return sb.ToString();

@@ -15,20 +15,20 @@ public sealed record HookStatus(string Name, bool Multiplayer, bool Server, stri
     {
         try
         {
-            var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-            var dirs = savedGames != null ? new[] { savedGames } : new[]
+            string home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            string[] dirs = savedGames != null ? new[] { savedGames } : new[]
             {
                 Path.Combine(home, "Saved Games", "DCS"),
                 Path.Combine(home, "Saved Games", "DCS.openbeta"),
             };
-            var file = dirs.Select(d => new FileInfo(Path.Combine(d, "larpSync", "status.json")))
+            FileInfo? file = dirs.Select(d => new FileInfo(Path.Combine(d, "larpSync", "status.json")))
                 .Where(f => f.Exists).OrderByDescending(f => f.LastWriteTimeUtc).FirstOrDefault();
             if (file == null) return null;
-            using var doc = JsonDocument.Parse(File.ReadAllText(file.FullName));
-            var r = doc.RootElement;
-            string S(string n) => r.TryGetProperty(n, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() ?? "" : "";
-            int I(string n) => r.TryGetProperty(n, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetInt32() : 0;
-            bool B(string n) => r.TryGetProperty(n, out var v) && v.ValueKind == JsonValueKind.True;
+            using JsonDocument doc = JsonDocument.Parse(File.ReadAllText(file.FullName));
+            JsonElement r = doc.RootElement;
+            string S(string n) => r.TryGetProperty(n, out JsonElement v) && v.ValueKind == JsonValueKind.String ? v.GetString() ?? "" : "";
+            int I(string n) => r.TryGetProperty(n, out JsonElement v) && v.ValueKind == JsonValueKind.Number ? v.GetInt32() : 0;
+            bool B(string n) => r.TryGetProperty(n, out JsonElement v) && v.ValueKind == JsonValueKind.True;
             return new HookStatus(S("name").Trim(), B("multiplayer"), B("server"), S("unitId"), I("seat"), I("side"),
                 S("mission"), S("armaAddress"), S("armaKey"), file.LastWriteTimeUtc, S("missionFile"), I("loadId"), B("wantPatch"),
                 file.Directory?.Parent?.FullName ?? "");
