@@ -3,7 +3,7 @@ using System.Text.Json.Serialization;
 
 namespace larpSync.Core.Mapping;
 
-/// <summary>DCS weapons to the Arma munitions that stand in for them, from weapons.json (editable, next to the app).</summary>
+// matches dcs weapons with arma ones (weapons.json)
 public sealed class WeaponMap
 {
     private sealed class Entry
@@ -22,7 +22,6 @@ public sealed class WeaponMap
 
     private WeaponMap(List<Entry> entries) => _entries = entries;
 
-    /// <summary>Loads weapons.json (default: next to the running app). Missing file: an empty map.</summary>
     public static WeaponMap Load(string? path = null)
     {
         path ??= Path.Combine(AppContext.BaseDirectory, "weapons.json");
@@ -31,7 +30,7 @@ public sealed class WeaponMap
         return new WeaponMap(m?.Entries ?? new());
     }
 
-    /// <summary>Arma munition classes for a DCS weapon type, best first. Empty: none known.</summary>
+    // best one first, empty if there isnt one
     public IReadOnlyList<string> ForDcs(string dcsType)
     {
         lock (_cache)

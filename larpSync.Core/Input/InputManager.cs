@@ -1,31 +1,20 @@
-// Adapted from DCS-SimpleRadio Standalone's InputDeviceManager (Ciribob and contributors, GPL-3.0):
+// adapted from SRS's InputDeviceManager by Ciribob and contributors (GPL-3.0)
 // https://github.com/ciribob/DCS-SimpleRadioStandalone/blob/master/DCS-SR-Client/Singletons/InputDeviceManager.cs
-// Same approach: DirectInput in background mode, so binds work while DCS has focus. Keyboard and
-// joysticks/HOTAS only (no mouse, no XInput), one plain button per bind (no modifiers).
 
 using SharpDX.DirectInput;
 
 namespace larpSync.Core.Input;
 
-/// <summary>One bound button: a key, a joystick/HOTAS button, or a hat direction.</summary>
-/// <param name="Device">The device's DirectInput instance id (stays the same for that device on this PC).</param>
-/// <param name="DeviceName">e.g. "Keyboard", "Joystick - HOTAS Warthog".</param>
-/// <param name="Button">Key index, button index (0-127), or 128+ for a hat (POV).</param>
-/// <param name="Value">For a hat: the direction in hundredths of a degree (0 up, 9000 right...).</param>
-/// <param name="Text">What to show the user, e.g. "Space" or "Button 3".</param>
+// button is 0 to 127, or 128 and up for a hat
 public sealed record InputBind(Guid Device, string DeviceName, int Button, int Value, string Text)
 {
     public override string ToString() => $"{DeviceName}: {Text}";
 }
 
-/// <summary>
-/// Reads the keyboard and every joystick/HOTAS through DirectInput, even while another program (DCS) has
-/// focus. Use <see cref="CaptureAsync"/> to bind a button, <see cref="SetBind"/> to watch it, and
-/// <see cref="BindChanged"/> to hear when it goes down/up. Events come on a background thread.
-/// </summary>
+// reads the keyboard and hotas, even when you're tabbed into dcs
 public sealed class InputManager : IDisposable
 {
-    // devices that pretend to be joysticks, and joysticks that report the wrong type (lists from SRS)
+    // these lie about being a joystick (lists from srs)
     private static readonly HashSet<Guid> Blacklist = new()
     {
         new("1b171b1c-0000-0000-0000-504944564944"), // Corsair K65 keyboard
@@ -62,20 +51,18 @@ public sealed class InputManager : IDisposable
     private volatile bool _run;
     private volatile bool _capturing;
 
-    /// <summary>A bound button went down (true) or up (false). The int is the slot you gave <see cref="SetBind"/>.</summary>
+    // the slot, and if its pressed
     public event Action<int, bool>? BindChanged;
 
-    /// <summary>Names of the devices found (keyboard first).</summary>
     public IReadOnlyList<string> Devices { get { lock (_lock) return _devices.Select(d => d.Name).ToList(); } }
 
-    /// <param name="windowHandle">Your main window's handle (WPF: new WindowInteropHelper(window).Handle).</param>
     public InputManager(IntPtr windowHandle)
     {
         _window = windowHandle;
         FindDevices();
     }
 
-    /// <summary>Looks for devices again (call after plugging a HOTAS in).</summary>
+    // run this again if you plug something in
     public void FindDevices()
     {
         lock (_lock)
@@ -104,7 +91,7 @@ public sealed class InputManager : IDisposable
         }
     }
 
-    /// <summary>Watches a button for a slot (e.g. 1 = radio 1 PTT). null stops watching it.</summary>
+    // null stops watching it
     public void SetBind(int slot, InputBind? bind)
     {
         lock (_lock)
@@ -115,10 +102,7 @@ public sealed class InputManager : IDisposable
         if (_thread == null) StartPolling();
     }
 
-    /// <summary>
-    /// Waits for the next key or button press on any device and returns it (like SRS's "Set"). Bound slots
-    /// don't fire while this runs. Cancel the token to give up (returns null).
-    /// </summary>
+    // wait for a button press, returns null if cancelled
     public async Task<InputBind?> CaptureAsync(CancellationToken ct = default)
     {
         _capturing = true;
@@ -133,8 +117,8 @@ public sealed class InputManager : IDisposable
                 {
                     start.TryGetValue(key, out var before);
                     if (state.Value == before.Value) continue;
-                    if (key.Button < 128 && state.Value == 0) { start[key] = state; continue; } // a release, not a press
-                    if (key.Button >= 128 && state.Value < 0) { start[key] = state; continue; } // hat back to centre
+                    if (key.Button < 128 && state.Value == 0) { start[key] = state; continue; } // they let go, ignore it
+                    if (key.Button >= 128 && state.Value < 0) { start[key] = state; continue; } // hat went back to the middle, ignore it
                     return new InputBind(key.Device, state.DeviceName, key.Button, key.Button >= 128 ? state.Value : 1,
                         state.Text);
                 }
@@ -144,7 +128,7 @@ public sealed class InputManager : IDisposable
         finally { _capturing = false; }
     }
 
-    // every button/key/hat on every device: (device, button) -> (value, device name, text)
+    // grab what every button is doing right now
     private Dictionary<(Guid Device, int Button), (int Value, string DeviceName, string Text)> Snapshot()
     {
         var all = new Dictionary<(Guid, int), (int, string, string)>();

@@ -3,10 +3,7 @@ using System.Text.Json;
 
 namespace larpSync.Core;
 
-/// <summary>
-/// Which DCS static goes with which Arma object, both ways (statics.json: first match in the name wins).
-/// The built-in list can be replaced by a statics.json next to the app.
-/// </summary>
+// matches dcs objects with arma ones (statics.json)
 public sealed class StaticMap
 {
     private readonly List<(string Match, string To)> _toDcs = new();
@@ -42,10 +39,10 @@ public sealed class StaticMap
         return map;
     }
 
-    /// <summary>DCS static type for an Arma class ("" none).</summary>
+    // returns "" if there isnt one
     public string ToDcs(string armaClass) => Find(armaClass, _toDcs, _cacheDcs);
 
-    /// <summary>Arma class for a DCS static type ("" none).</summary>
+    // returns "" if there isnt one
     public string ToArma(string dcsType) => Find(dcsType, _toArma, _cacheArma);
 
     private static string Find(string name, List<(string Match, string To)> list, Dictionary<string, string> cache)

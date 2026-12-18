@@ -3,28 +3,23 @@ using System.Text.Json.Serialization;
 
 namespace larpSync.Core.Mapping;
 
-/// <summary>One model pairing from typemap.json. Kinds: plane, heli, tank, apc, car, static, man, boat.</summary>
 public sealed class TypeEntry
 {
     [JsonPropertyName("kind")] public string Kind { get; set; } = "car";
-    /// <summary>DCS type names. The first one is used when an Arma unit is shown in DCS.</summary>
+    // the first one gets used in dcs
     [JsonPropertyName("dcs")] public List<string> Dcs { get; set; } = new();
-    /// <summary>Arma classes of the real model, best mod first (base classes work too for Arma-to-DCS).</summary>
+    // best one first
     [JsonPropertyName("arma")] public List<string> Arma { get; set; } = new();
-    /// <summary>Lower-case words looked for in class and display names of any loaded mod (e.g. CUP).</summary>
+    // lowercase words to find modded vehicles with
     [JsonPropertyName("keys")] public List<string> Keys { get; set; } = new();
-    /// <summary>Look-alikes used in Arma when no real model is loaded. Never used for Arma-to-DCS.</summary>
+    // use these if nothing better is loaded
     [JsonPropertyName("standin")] public List<string> Standin { get; set; } = new();
-    /// <summary>Only used to pick a DCS type for Arma units.</summary>
     [JsonPropertyName("toDcsOnly")] public bool ToDcsOnly { get; set; }
 }
 
-/// <summary>What the Arma server tells us about an Arma vehicle class (sent once per class).</summary>
 public sealed record ArmaClassInfo(string Class, string DisplayName, string Kind, IReadOnlyList<string> Parents);
 
-/// <summary>
-/// Pairs DCS types with Arma models, both ways, from typemap.json (an editable file shipped next to the app).
-/// </summary>
+// matches dcs units with arma ones (typemap.json)
 public sealed class TypeMap
 {
     private sealed class FileModel
@@ -51,7 +46,6 @@ public sealed class TypeMap
         _dcsFallback = m.Fallback.Dcs;
     }
 
-    /// <summary>Loads typemap.json (default: next to the running app).</summary>
     public static TypeMap Load(string? path = null)
     {
         path ??= Path.Combine(AppContext.BaseDirectory, "typemap.json");
@@ -59,7 +53,7 @@ public sealed class TypeMap
         return new TypeMap(m);
     }
 
-    /// <summary>The entry describing a DCS type, or null if the map doesn't know it.</summary>
+    // returns null if we dont know it
     public TypeEntry? ForDcs(string dcsType)
     {
         lock (_byDcs)
@@ -71,12 +65,7 @@ public sealed class TypeMap
         }
     }
 
-    /// <summary>
-    /// The DCS type to show an Arma unit as. Looks for the class or one of its parents in the map, then for a
-    /// keyword in its class or display name, then falls back to a generic type of the same kind and coalition.
-    /// Returns "" when there is nothing sensible (e.g. boats).
-    /// </summary>
-    /// <param name="coalition">"red", "blue" or "neutral".</param>
+    // try the class, then the name, then anything close. returns "" if nothing fits
     public string ToDcs(string armaClass, string kind, string coalition, ArmaClassInfo? info = null)
     {
         string cacheKey = armaClass + "|" + coalition;
@@ -89,7 +78,6 @@ public sealed class TypeMap
         }
     }
 
-    /// <summary>Forget cached answers (call after new class info arrives).</summary>
     public void ClearCache(string? armaClass = null)
     {
         lock (_toDcsCache)
@@ -104,7 +92,7 @@ public sealed class TypeMap
     {
         var names = new List<string> { armaClass };
         if (info != null) names.AddRange(info.Parents);
-        foreach (var name in names)                                   // most specific class first
+        foreach (var name in names)
             foreach (var e in _entries)
                 if (e.Dcs.Count > 0 && e.Arma.Contains(name, StringComparer.OrdinalIgnoreCase)) return e.Dcs[0];
 
@@ -118,6 +106,6 @@ public sealed class TypeMap
     private string Fallback(string kind, string coalition) =>
         _dcsFallback.TryGetValue(kind, out var bySide) && bySide.TryGetValue(coalition, out var t) ? t : "";
 
-    /// <summary>Kinds that may stand in for each other when matching by keyword.</summary>
+    // kinds that are close enough to swap
     public static string Group(string kind) => kind is "tank" or "apc" or "car" or "static" ? "land" : kind;
 }
