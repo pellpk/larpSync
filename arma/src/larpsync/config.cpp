@@ -2,7 +2,7 @@ class CfgPatches {
     class larpSync {
         name = "larpSync";
         author = "rakostar";
-        versionStr = "0.9.0";                  // sent to the apps in "hello": change it with every Workshop update
+        versionStr = "0.9.0"; // change this every time you update the workshop
         version = 0.9;
         units[] = {};
         weapons[] = {};
@@ -30,7 +30,7 @@ class CfgFunctions {
     };
 };
 
-// CBA only shows settings that are added from its own pre-init hook
+// has to be in here or cba wont show the settings
 class Extended_PreInit_EventHandlers {
     class larpSync {
         init = "call larpSync_fnc_settings";
