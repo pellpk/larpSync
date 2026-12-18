@@ -34,6 +34,7 @@
   <ItemGroup>
     <EmbeddedResource Include="Acre\Sounds\*.b64" />
     <EmbeddedResource Include="Mapping\statics.json" />
+    <EmbeddedResource Include="Dcs\larpSync.lua" LogicalName="larpSync.lua" />
   </ItemGroup>
 
 </Project>
