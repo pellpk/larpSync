@@ -73,6 +73,8 @@ namespace larpSync.Updater
             try
             {
                 await UpdateChecker.DownloadAsync(latest, file, percent => progress.Value = percent, c.Token);
+                ReleaseNo sig = new ReleaseNo(latest.Version, latest.DownloadURL + ".sig", latest.Size);
+                await UpdateChecker.DownloadAsync(sig, file + ".sig", percent => { }, c.Token);
             }
             catch (Exception ex)
             {
@@ -85,7 +87,7 @@ namespace larpSync.Updater
                 return;
             }
 
-            if (!SignatureCheck.IsOurs(file))
+            if (!SignatureCheck.IsOurs(file, file + ".sig"))
             {
                 File.Delete(file);
                 txtStatus.Text = "Download failed: signature doesn't match!";

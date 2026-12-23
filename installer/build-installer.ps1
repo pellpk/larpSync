@@ -99,4 +99,16 @@ Copy-Item (Join-Path $here 'README-server.txt') $serverOut
 $zip = Join-Path $here "Output\larpSync Server v$version.zip"
 Remove-Item $zip -ErrorAction SilentlyContinue
 Compress-Archive -Path (Join-Path $serverOut '*') -DestinationPath $zip
+
+# asks for the password to sign my shit
+$ssl = "$env:ProgramFiles\Git\usr\bin\openssl.exe"
+$keys = (Get-Content (Join-Path $here 'keypath.txt') -Raw).Trim()
+$exe = Join-Path $here "Output\larpSync Installer v$version.exe"
+Remove-Item "$exe.sig" -ErrorAction SilentlyContinue
+Write-Host "Signing the installer..."
+& $ssl dgst -sha256 -sign "$keys\larpsync-private.pem" -out "$exe.sig" $exe
+if ($LASTEXITCODE -ne 0) { throw 'Signing failed, wrong password?' }
+& $ssl dgst -sha256 -verify "$keys\larpsync-public.pem" -signature "$exe.sig" $exe
+if ($LASTEXITCODE -ne 0) { throw 'The signature does not match larpsync-public.pem' }
+
 Get-ChildItem (Join-Path $here 'Output') | Format-Table Name, @{ n = 'MB'; e = { [math]::Round($_.Length / 1MB, 1) } }

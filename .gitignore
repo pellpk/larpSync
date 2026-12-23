@@ -487,6 +487,7 @@ installer/publish/
 installer/publish-server/
 installer/payload/
 installer/Output/
+installer/keypath.txt
 /arma/@larpSync.7z
 /INSTALL.txt
 
