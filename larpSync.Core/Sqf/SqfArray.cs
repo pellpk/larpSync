@@ -6,6 +6,9 @@ namespace larpSync.Core.Sqf;
 // reads and writes sqf arrays
 public static class SqfArray
 {
+    // arma never sends more than about 5 arrays inside each other
+    private const int MaxDepth = 50;
+
     // Write("u", 17, true) turns into ["u",17,true]
     public static string Write(params object?[] values)
     {
@@ -47,7 +50,7 @@ public static class SqfArray
     {
         int i = 0;
         Skip(text, ref i);
-        object? v = ParseValue(text, ref i);
+        object? v = ParseValue(text, ref i, 0);
         if (v is not object?[] arr) throw new FormatException("not an SQF array: " + text);
         return arr;
     }
@@ -68,8 +71,9 @@ public static class SqfArray
 
     private static void Skip(string t, ref int i) { while (i < t.Length && char.IsWhiteSpace(t[i])) i++; }
 
-    private static object? ParseValue(string t, ref int i)
+    private static object? ParseValue(string t, ref int i, int depth)
     {
+        if (depth > MaxDepth) throw new FormatException("too many arrays inside each other");
         Skip(t, ref i);
         if (i >= t.Length) throw new FormatException("unexpected end");
         char c = t[i];
@@ -85,7 +89,7 @@ public static class SqfArray
             }
             while (true)
             {
-                list.Add(ParseValue(t, ref i));
+                list.Add(ParseValue(t, ref i, depth + 1));
                 Skip(t, ref i);
                 if (i >= t.Length) throw new FormatException("unclosed array");
                 if (t[i] == ',')

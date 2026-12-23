@@ -1,6 +1,6 @@
 {
  "version": 1,
- "note": "Edit freely. Entries are tried top to bottom. See tools/mktypemap.py for field meanings.",
+ "note": "feel free to edit, chekc out tools/mktypemap.py for field meanings.",
  "entries": [
   {
    "kind": "plane",

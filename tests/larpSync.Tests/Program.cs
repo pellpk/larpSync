@@ -59,6 +59,8 @@ await using (var bad = new ArmaLink())
     Check("wrong key refused", refused);
 }
 
+Check("nested message doesnt crash", !larpSync.Core.Sqf.SqfArray.TryParse(new string('[', 200000), out _));
+
 var link = new ArmaLink();
 ArmaHello? hello = null; ArmaUnit? unit = null; ArmaClassInfo? cls = null;
 link.Hello += h => hello = h;
