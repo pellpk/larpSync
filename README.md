@@ -68,7 +68,7 @@ Needs [This Mod on all clients and the server.](https://steamcommunity.com/share
 - Guns might be a bit short in arma
 
 ## Contributing
-i wont lie to you, everything under larpSync.Core is a mess of my spaghetti code and claude, i barely made it work lmfao - sorry if its perma unreadable
+i wont lie to you, everything under larpSync.Core is a mess of my spaghetti code and claude, i barely made it work lmfao - sorry if its perma unreadable. im working on rewriting a lot of it gradually
 please do contribute (do know what you're doing, i will deny "claude do dis plz" requests), and i will not accept PRs that are not tested and working
 
 as of v0.9.1 i've made my best attempt at fixing all the disgusting shit claude did, so contributors have fun!
