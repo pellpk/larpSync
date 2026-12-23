@@ -1,10 +1,11 @@
 // the dll that lets arma talk to the larpSync app over tcp
-// everything is one sqf array per line, and the app has to send ["auth","key"] before anything else
+// everything is one sqf array per line, and the app has to log in before anything else
 // commands are start, poll, send, status and stop
 #define WIN32_LEAN_AND_MEAN
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include <windows.h>
+#include <bcrypt.h>
 #include <atomic>
 #include <cstdio>
 #include <cstring>
@@ -25,6 +26,7 @@ std::atomic<bool> g_running{false};
 std::atomic<int> g_apps{0}; // how many apps are logged in
 std::thread g_thread;
 const size_t kMaxClients = 16;
+const size_t kMaxBehind = 4u << 20; // 4 mb behind? its stuck, kick it
 
 void pushIn(std::string&& s) {
     std::lock_guard<std::mutex> l(g_inMx);
@@ -32,14 +34,31 @@ void pushIn(std::string&& s) {
     g_in.push_back(std::move(s));
 }
 
-bool sendAll(SOCKET s, const std::string& data) {
-    size_t done = 0;
-    while (done < data.size()) {
-        int n = ::send(s, data.data() + done, (int)(data.size() - done), 0);
-        if (n == SOCKET_ERROR) return false;
-        done += (size_t)n;
-    }
-    return true;
+std::string hex(const unsigned char* b, size_t n) {
+    const char* d = "0123456789abcdef";
+    std::string s;
+    for (size_t i = 0; i < n; ++i) { s += d[b[i] >> 4]; s += d[b[i] & 15]; }
+    return s;
+}
+
+std::string makeSalt() {
+    unsigned char b[16];
+    if (BCryptGenRandom(nullptr, b, sizeof(b), BCRYPT_USE_SYSTEM_PREFERRED_RNG) != 0) return "";
+    return hex(b, sizeof(b));
+}
+
+// hmac sha256, so the key itself never gets sent
+std::string hmac(const std::string& key, const std::string& text) {
+    BCRYPT_ALG_HANDLE alg = nullptr;
+    BCRYPT_HASH_HANDLE h = nullptr;
+    unsigned char out[32];
+    bool ok = BCryptOpenAlgorithmProvider(&alg, BCRYPT_SHA256_ALGORITHM, nullptr, BCRYPT_ALG_HANDLE_HMAC_FLAG) == 0 &&
+              BCryptCreateHash(alg, &h, nullptr, 0, (PUCHAR)key.data(), (ULONG)key.size(), 0) == 0 &&
+              BCryptHashData(h, (PUCHAR)text.data(), (ULONG)text.size(), 0) == 0 &&
+              BCryptFinishHash(h, out, sizeof(out), 0) == 0;
+    if (h) BCryptDestroyHash(h);
+    if (alg) BCryptCloseAlgorithmProvider(alg, 0);
+    return ok ? hex(out, sizeof(out)) : "";
 }
 
 struct Client {
@@ -47,29 +66,40 @@ struct Client {
     int id;
     bool authed;
     ULONGLONG since;
+    std::string want; // the login line we expect
     std::string buf;
+    std::string out; // waiting to be sent
 };
 
-std::string authPrefix(const std::string& key) { // what the first line should look like
-    std::string k;
-    for (char c : key) { k += c; if (c == '"') k += '"'; }
-    return "[\"auth\",\"" + k + "\"";
+// sends what it can without waiting, false if the app is gone or stuck
+bool flush(Client& c) {
+    while (!c.out.empty()) {
+        int n = ::send(c.s, c.out.data(), (int)c.out.size(), 0);
+        if (n == SOCKET_ERROR) {
+            if (WSAGetLastError() != WSAEWOULDBLOCK) return false;
+            break;
+        }
+        c.out.erase(0, (size_t)n);
+    }
+    return c.out.size() <= kMaxBehind;
 }
 
-void netLoop(int port, std::string bind, std::string key) {
+SOCKET openPort(int port, const std::string& bind) {
     WSADATA wsa;
-    if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) { g_running = false; return; }
+    if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) return INVALID_SOCKET;
     SOCKET ls = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
-    BOOL yes = TRUE;
-    setsockopt(ls, SOL_SOCKET, SO_REUSEADDR, (const char*)&yes, sizeof(yes));
     sockaddr_in addr{};
     addr.sin_family = AF_INET;
     addr.sin_port = htons((u_short)port);
     if (inet_pton(AF_INET, bind.c_str(), &addr.sin_addr) != 1) addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
     if (::bind(ls, (sockaddr*)&addr, sizeof(addr)) == SOCKET_ERROR || listen(ls, 8) == SOCKET_ERROR) {
-        closesocket(ls); WSACleanup(); g_running = false; return;
+        closesocket(ls); WSACleanup();
+        return INVALID_SOCKET;
     }
-    const std::string prefix = authPrefix(key);
+    return ls;
+}
+
+void netLoop(SOCKET ls, std::string key) {
     std::vector<Client> clients;
     int nextId = 1;
     char tmp[65536];
@@ -81,17 +111,20 @@ void netLoop(int port, std::string bind, std::string key) {
     };
 
     while (g_running) {
-        fd_set rd; FD_ZERO(&rd); FD_SET(ls, &rd);
-        for (auto& c : clients) FD_SET(c.s, &rd);
+        fd_set rd, wr; FD_ZERO(&rd); FD_ZERO(&wr); FD_SET(ls, &rd);
+        for (auto& c : clients) { FD_SET(c.s, &rd); if (!c.out.empty()) FD_SET(c.s, &wr); }
         timeval tv{0, 20000}; // 20 ms
-        int r = select(0, &rd, nullptr, nullptr, &tv);
+        int r = select(0, &rd, &wr, nullptr, &tv);
         if (r > 0 && FD_ISSET(ls, &rd)) {
             SOCKET n = accept(ls, nullptr, nullptr);
             if (n != INVALID_SOCKET) {
-                if (clients.size() >= kMaxClients) closesocket(n);
+                std::string salt = makeSalt();
+                if (clients.size() >= kMaxClients || salt.empty()) closesocket(n);
                 else {
+                    u_long nb = 1; ioctlsocket(n, FIONBIO, &nb);
                     BOOL nd = TRUE; setsockopt(n, IPPROTO_TCP, TCP_NODELAY, (const char*)&nd, sizeof(nd));
-                    clients.push_back(Client{n, nextId++, false, GetTickCount64(), {}});
+                    std::string want = "[\"auth\",\"" + hmac(key, salt) + "\"";
+                    clients.push_back(Client{n, nextId++, false, GetTickCount64(), want, {}, "[\"salt\",\"" + salt + "\"]\n"});
                 }
             }
         }
@@ -100,8 +133,8 @@ void netLoop(int port, std::string bind, std::string key) {
             bool dead = false;
             if (r > 0 && FD_ISSET(c.s, &rd)) {
                 int n = recv(c.s, tmp, sizeof(tmp), 0);
-                if (n <= 0) dead = true;
-                else {
+                if (n == 0 || (n < 0 && WSAGetLastError() != WSAEWOULDBLOCK)) dead = true;
+                else if (n > 0) {
                     c.buf.append(tmp, (size_t)n);
                     if (c.buf.size() > (1u << 20)) dead = true; // over 1 MB? thats not one of ours
                     size_t p;
@@ -111,12 +144,12 @@ void netLoop(int port, std::string bind, std::string key) {
                         if (!line.empty() && line.back() == '\r') line.pop_back();
                         if (line.empty()) continue;
                         if (!c.authed) {
-                            bool ok = line.compare(0, prefix.size(), prefix) == 0 &&
-                                      line.size() > prefix.size() &&
-                                      (line[prefix.size()] == ',' || line[prefix.size()] == ']');
-                            if (!ok) { sendAll(c.s, "[\"auth\",\"bad\"]\n"); dead = true; break; }
+                            bool ok = line.compare(0, c.want.size(), c.want) == 0 &&
+                                      line.size() > c.want.size() &&
+                                      (line[c.want.size()] == ',' || line[c.want.size()] == ']');
+                            if (!ok) { c.out += "[\"auth\",\"bad\"]\n"; flush(c); dead = true; break; }
                             c.authed = true; ++g_apps;
-                            sendAll(c.s, "[\"auth\",\"ok\"," + std::to_string(c.id) + "]\n");
+                            c.out += "[\"auth\",\"ok\"," + std::to_string(c.id) + "]\n";
                             pushIn(std::to_string(c.id) + "|[\"join\"]");
                         } else {
                             pushIn(std::to_string(c.id) + "|" + line);
@@ -132,9 +165,10 @@ void netLoop(int port, std::string bind, std::string key) {
         if (!out.empty()) {
             std::string data;
             for (auto& s : out) { data += s; data += '\n'; }
-            for (size_t i = 0; i < clients.size();) {
-                if (clients[i].authed && !sendAll(clients[i].s, data)) drop(i); else ++i;
-            }
+            for (auto& c : clients) if (c.authed) c.out += data;
+        }
+        for (size_t i = 0; i < clients.size();) {
+            if (!flush(clients[i])) drop(i); else ++i;
         }
     }
     for (auto& c : clients) closesocket(c.s);
@@ -145,7 +179,6 @@ void netLoop(int port, std::string bind, std::string key) {
 }
 
 void stopNet() {
-    if (!g_running) return;
     g_running = false;
     if (g_thread.joinable()) g_thread.join();
 }
@@ -214,8 +247,11 @@ __declspec(dllexport) int __stdcall RVExtensionArgs(char* output, unsigned int o
         if (port <= 0 || port > 65535) port = 50150;
         std::string bind = argc >= 2 ? unquote(argv[1]) : "127.0.0.1";
         std::string key = argc >= 3 ? unquote(argv[2]) : "";
+        if (key.empty()) { put(output, outputSize, "error: no key set"); return -1; }
+        SOCKET ls = openPort(port, bind);
+        if (ls == INVALID_SOCKET) { put(output, outputSize, "error: couldnt open port " + std::to_string(port)); return -1; }
         g_running = true;
-        g_thread = std::thread(netLoop, port, bind, key);
+        g_thread = std::thread(netLoop, ls, key);
         put(output, outputSize, "listening on " + bind + ":" + std::to_string(port));
         return 0;
     }

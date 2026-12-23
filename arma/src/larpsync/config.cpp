@@ -2,7 +2,7 @@ class CfgPatches {
     class larpSync {
         name = "larpSync";
         author = "rakostar";
-        versionStr = "0.9.0"; // change this every time you update the workshop
+        versionStr = "0.10.0"; // change this every time you update the workshop
         version = 0.9;
         units[] = {};
         weapons[] = {};

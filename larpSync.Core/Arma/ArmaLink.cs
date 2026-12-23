@@ -1,5 +1,6 @@
 using System.Net.Sockets;
 using System.Security.Authentication;
+using System.Security.Cryptography;
 using System.Text;
 using larpSync.Core.Geo;
 using larpSync.Core.Mapping;
@@ -85,7 +86,21 @@ public sealed class ArmaLink : IAsyncDisposable
         NetworkStream stream = tcp.GetStream();
         StreamReader reader = new StreamReader(stream, new UTF8Encoding(false));
         StreamWriter writer = new StreamWriter(stream, new UTF8Encoding(false)) { AutoFlush = true, NewLine = "\n" };
-        writer.WriteLine(SqfArray.Write("auth", key, role, name));
+
+        string? hello;
+        using (CancellationTokenSource timeout = CancellationTokenSource.CreateLinkedTokenSource(ct))
+        {
+            timeout.CancelAfter(TimeSpan.FromSeconds(5));
+            hello = await reader.ReadLineAsync(timeout.Token);
+        }
+        if (hello == null || !SqfArray.TryParse(hello, out object?[]? h) || h.Length < 2 || h[0] as string != "salt" || h[1] is not string salt)
+        {
+            tcp.Dispose();
+            throw new IOException("the Arma server did not answer like larpSync");
+        }
+        // prove we know the key without sending it
+        byte[] proof = HMACSHA256.HashData(Encoding.UTF8.GetBytes(key), Encoding.UTF8.GetBytes(salt));
+        writer.WriteLine(SqfArray.Write("auth", Convert.ToHexString(proof).ToLowerInvariant(), role, name));
 
         string? reply;
         using (CancellationTokenSource timeout = CancellationTokenSource.CreateLinkedTokenSource(ct))
