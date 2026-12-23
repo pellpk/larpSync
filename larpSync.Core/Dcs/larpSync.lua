@@ -14,7 +14,7 @@ A.lt = A.lt or {}
 A.strobeList = A.strobeList or {}
 A.strobeOn = A.strobeOn or {}
 
-local function kindOf(u, cat)
+local function kindOf(u, cat) -- unit, category
   if cat == 0 then return "plane" end
   if cat == 1 then return "heli" end
   if cat == 3 then return "boat" end
@@ -46,7 +46,7 @@ local function lights(u)
   return (now - l.nav < 2 and 1 or 0) + (now - l.land < 2 and 2 or 0)
 end
 
--- aircraft use the first box, everything else uses the second
+-- aircraft use the first box and everything else uses the second
 function A.snap(ax0, ax1, az0, az1, gx0, gx1, gz0, gz1, ground)
   local out = {}
   for side = 0, 2 do

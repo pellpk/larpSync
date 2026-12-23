@@ -85,6 +85,21 @@ namespace larpSync.Updater
                 return;
             }
 
+            if (!SignatureCheck.IsOurs(file))
+            {
+                File.Delete(file);
+                txtStatus.Text = "Download failed: signature doesn't match!";
+                btnCancel.Content = "Close";
+                MessageBox.Show(
+                    "This update's signature doesn't match, so it wasn't installed!\n\n" +
+                    "Please do not attempt to download this release on GitHub!\n\n" +
+                    "Please contact me on discord @rakostar to notify me of this issue!",
+                    "Update larpSync",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Warning);
+                return;
+            }
+
             txtStatus.Text = "Installing...";
             ProcessStartInfo start = new ProcessStartInfo(file);
             start.Arguments = "/SILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS";

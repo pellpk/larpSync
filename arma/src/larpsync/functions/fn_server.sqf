@@ -17,8 +17,8 @@ diag_log format ["larpSync: extension says %1", _r];
 if ((_r select 0) isEqualTo "") exitWith {
     diag_log "larpSync: the larpSync_x64.dll extension did not load (missing, blocked by BattlEye, or not allowed by the server)";
 };
-if (_bind == "0.0.0.0" && {_key == ""}) then {
-    diag_log "larpSync: WARNING the port is open to the network and no key is set; anyone who can reach it can connect";
+if (((_r select 0) find "error") == 0) exitWith {
+    diag_log "larpSync: NOT RUNNING, you MUST set a password. Set one in Addon Options and restart the mission!";
 };
 
 private _now = {[time, serverTime] select isMultiplayer};
