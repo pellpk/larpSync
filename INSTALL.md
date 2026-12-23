@@ -36,7 +36,7 @@ Then hop in the TeamSpeak you were given. you can keep SRS running, as this shou
 
 **Flying on a DCS server:** open larpSync, untick "Sync DCS units from this PC" and tick Auto-Connect. Join the server and grab a slot, and larpSync connects to Arma by itself.
 
-**Radios:** larpSync follows what you do in the cockpit, so tune your radios in the jet like normal. Set your binds in the settings tab.
+**Radios:** larpSync follows what you do in the cockpit, so tune your radios in the jet like normal. Set your binds in the settings tab. It should work pretty much like SRS
 
 ## DCS server
 
@@ -49,19 +49,21 @@ Only needed for the DCS MP server!
 Pilots untick "Sync DCS units from this PC" and tick Auto-Connect.
 
 Settings are in `larpsync-server.json`. 
-After a DCS update, restart larpSync Server.
+After a DCS update, please restart larpSync Server.
 
-The DCS mission reloads once after it starts. That's larpSync setting Arma's time and weather.
+The DCS mission reloads once after it starts. that is larpSync syncing Arma's time and weather.
 
 ## Updating
 
 From 0.5.0 on, larpSync tells you when there's a new version, click Yes and it sorts itself out. You can also run "Update larpSync" from the Start Menu. On anything older, just run the new installer over the top, your settings stay.
 
-On the Arma side, swap @larpSync on the server and in the modpack for the one from the new release. Keep the app and the mod on the same version.
+On the Arma side, swap @larpSync on the server and in the modpack for the one from the new release. They both need to be on the same version!
 
 ## When it doesn't work
 
-- **Can't connect to Arma:** double check the IP and key, that "Allow apps on other PCs" is on, and that your set port is actually open on the server.
-- **"DCS-gRPC not reachable" in singleplayer:** DCS has to be in a mission, and DCS-gRPC has to have been ticked in the installer. `Saved Games\DCS\Config\dcs-grpc.lua` should have `evalEnabled = true` in it.
-- **No cockpit radios showing:** check `Saved Games\DCS\Scripts\Export.lua` has a line mentioning `larpSync-Export.lua`. The installer adds it if the DCS box was ticked.
-- **No ACRE / can't hear anyone:** make sure the ACRE plugin is enabled in TeamSpeak and your audio is set up.
+- **Can't connect to Arma?** double check the IP and key, that "Allow apps on other PCs" is on, and that your set port is actually open on the server.
+- **"DCS-gRPC not reachable" in singleplayer?** DCS has to be in a mission, and DCS-gRPC has to have been ticked in the installer. `Saved Games\DCS\Config\dcs-grpc.lua` should have `evalEnabled = true` in it.
+- **No cockpit radios showing?** check `Saved Games\DCS\Scripts\Export.lua` has a line mentioning `larpSync-Export.lua`. The installer adds it if the DCS box was ticked.
+- **No ACRE / can't hear anyone?** make sure the ACRE plugin is enabled in TeamSpeak and your audio is set up. also please make sure youre on the right frequency and in range.
+- **Stopped working after a DCS update (singleplayer)?** DCS probably deleted the DCS-gRPC line, run the installer again.
+- **Nothing connects after setting the server up?** make sure you set a password and restart the mission!
